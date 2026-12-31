@@ -166,6 +166,23 @@ kbd { margin-left: 5px; padding: 3px 5px; border: 1px solid #e2e7e0; border-radi
   .week-agenda { min-height: 155px; padding: 7px 10px; }
 }
 .collection-actions { display: flex; align-items: center; gap: 15px; }
+.hierarchy-project { display: flex; min-height: 66px; align-items: flex-start; gap: 11px; padding: 11px 0; border-top: 1px solid var(--line); }
+.hierarchy-project > div { display: grid; flex: 1; gap: 4px; padding-top: 2px; }
+.hierarchy-project strong { font-size: 10px; font-weight: 600; }
+.hierarchy-project small { color: #929c93; font-size: 8px; }
+.hierarchy-project .hierarchy-children { color: #68796b; }
+.project-list { display: grid; gap: 11px; }
+.project-group { overflow: hidden; border: 1px solid var(--line); border-radius: 7px; background: white; }
+.project-group-heading { display: flex; min-height: 64px; align-items: center; gap: 11px; padding: 10px 15px; }
+.project-group-heading > div, .nested-goal-row > div { display: grid; flex: 1; gap: 4px; }
+.project-group-heading strong, .nested-goal-row strong { font-size: 10px; font-weight: 600; }
+.project-group-heading small, .nested-goal-row small { color: #929c93; font-size: 8px; }
+.warm-project { color: #bc8b6d; }
+.nested-goal-row { display: flex; min-height: 48px; align-items: center; gap: 10px; margin-left: 30px; padding: 7px 14px; border-top: 1px solid #edf0ec; }
+.nested-goal-mark { display: grid; width: 24px; height: 24px; place-items: center; border-radius: 50%; background: #f1f5ee; color: #819678; }
+.project-no-goals { margin: 0; padding: 12px 15px 14px 56px; border-top: 1px solid #edf0ec; color: #929c93; font-size: 9px; }
+.task-context { color: #677a69; }
+.routine-label { margin-left: 5px; padding: 2px 5px; border-radius: 3px; background: #f2f0e7; color: #9a8960; font-size: 7px; font-weight: 700; letter-spacing: .4px; }
 .area-menu { position: absolute; z-index: 8; top: 36px; right: 6px; display: grid; min-width: 120px; padding: 4px; border: 1px solid #e2e8e0; border-radius: 6px; background: white; box-shadow: 0 8px 20px #27382d16; }
 .area-menu button { min-height: 29px; padding: 0 8px; border: 0; border-radius: 3px; background: transparent; color: #647168; text-align: left; font-size: 9px; cursor: pointer; }
 .area-menu button:hover { background: #f1f4ef; color: var(--green); }
