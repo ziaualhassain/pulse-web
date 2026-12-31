@@ -22,13 +22,17 @@ Project (optional)
 
 - Projects can exist without goals.
 - Goals can belong to a project or remain independent.
+- Goals can be created from the task form and linked to the currently selected project.
 - Tasks can belong directly to a project, to a goal, to both, or remain independent.
 - Choosing a goal while creating a task automatically assigns the task to that goal's project, when it has one.
-- A routine is still a task, so it can use the same project and goal relationships.
-- Areas remain user-defined and independent from the project hierarchy.
+- Projects can have an optional deadline. A task assigned to a project cannot have a due date later than that deadline.
+- Project summaries show completed tasks and elapsed project time against the deadline, when one is set.
+- A routine is a recurring task template (daily, weekly, or monthly). Weekly routines repeat on their start weekday; monthly routines repeat on their start day, clamped to month end. Each occurrence has its own completion record and respects its project's deadline.
+- Areas are excluded from the MVP. Existing `pulse.areas` browser data is left untouched but hidden.
+- The 360 original daily notes in `src/data/daily-quotes.json` rotate by the user's local date; daily reflections remain date-keyed journal entries in browser storage.
 
 ## Preview boundaries
 
-This checkout contains the frontend only; it has no FastAPI service, authentication, or database configuration. Tasks, projects, goals, areas, and reflections are stored in browser `localStorage` for this preview and are not synced to a server. The Ask Pulse composer explains that AI planning is unavailable; submitting an intention does not send or save it. Do not use this local preview as durable or shared production storage.
+This checkout contains the frontend only; it has no FastAPI service, authentication, or database configuration. Tasks, projects, goals, and reflections are stored in browser `localStorage` for this preview and are not synced to a server. Ask Pulse opens a full-window chat preview, but its AI service is unavailable and messages are not sent or saved. Do not use this local preview as durable or shared production storage.
 
-The browser data keys are `pulse.tasks`, `pulse.projects`, `pulse.goals`, `pulse.areas`, and `pulse.reflections`. Existing flat project and goal preview data under `pulse.collections` is read as a migration fallback; migrated goals start independent until assigned to a project.
+The browser data keys used by the MVP are `pulse.tasks`, `pulse.projects`, `pulse.goals`, and `pulse.reflections`. Existing flat project and goal preview data under `pulse.collections` is read as a migration fallback; migrated goals start independent until assigned to a project. The `pulse.areas` key is not read or modified by the MVP.
