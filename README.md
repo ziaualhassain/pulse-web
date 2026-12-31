@@ -9,7 +9,9 @@ npm install
 npm run dev
 ```
 
-Vite serves the app at `http://localhost:5173` when that port is free. If it is occupied, Vite selects the next available port. Create a production build with `npm run build` and preview it with `npm run preview`.
+Vite serves the app at `http://localhost:5173` when that port is free. If it is occupied, Vite selects the next available port. Create a production build with `npm run build` and preview it with `npm run preview`. Vite alone does not run the chat API.
+
+To test Ask Pulse locally, set `OPENAI_API_KEY` in the Vercel project's Development environment, link the project with `npx vercel link`, pull the environment with `npx vercel env pull .env.local --environment=development`, and run `npx vercel dev`. Keep the key and `.env.local` private; do not put a key in client code. Chat requests use the OpenAI API and may incur charges.
 
 ## Install as a PWA
 
@@ -37,6 +39,8 @@ Project (optional)
 
 ## Preview boundaries
 
-This checkout contains the frontend only; it has no FastAPI service, authentication, or database configuration. Tasks, projects, goals, and reflections are stored in browser `localStorage` for this preview and are not synced to a server. Ask Pulse opens a full-window chat preview, but its AI service is unavailable and messages are not sent or saved. Do not use this local preview as durable or shared production storage.
+Tasks, projects, goals, reflections, profile details, and chat history are stored in browser `localStorage` and are not synced across devices. Clearing browser data removes them. Ask Pulse saves conversations automatically; use the chat history menu to reopen, start, or delete a chat. Ask Pulse sends recent conversation messages to the server-side Vercel function and OpenAI. Sharing a limited snapshot of project names/deadlines, goal names/relationships, and task titles, dates, status and relationships is optional and must be enabled within the chat; profile details and reflections are not included. Switching chats or reopening Ask Pulse turns sharing off. Generated plans are proposals: users must review and confirm the project, goals and scheduled tasks before creation. Tasks appear in Pulse's calendar, not an external calendar.
 
-The browser data keys used by the MVP are `pulse.tasks`, `pulse.projects`, `pulse.goals`, and `pulse.reflections`. Existing flat project and goal preview data under `pulse.collections` is read as a migration fallback; migrated goals start independent until assigned to a project. The `pulse.areas` key is not read or modified by the MVP.
+The browser data keys used by the MVP are `pulse.tasks`, `pulse.projects`, `pulse.goals`, `pulse.reflections`, `pulse.profile`, and `pulse.chats`. Existing flat project and goal preview data under `pulse.collections` is read as a migration fallback; migrated goals start independent until assigned to a project. The `pulse.areas` key is not read or modified by the MVP.
+
+The app has no user authentication or shared database. The API's in-memory request limit is per serverless instance and is not a robust abuse or cost control; add authentication and shared rate limiting before broad deployment. Browser storage is not a durable backup.

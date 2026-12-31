@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import {
   Activity, ArrowRight, ArrowUp, CalendarDays, Check, CheckCircle2, ChevronLeft,
   ChevronRight, Circle, Clock3, Compass, FolderKanban, Heart, Leaf,
-  Download, ListTodo, MoreHorizontal, Plus, Search, Settings, Sparkles, Target, Trash2, X,
+  Download, ListTodo, Menu, MoreHorizontal, Plus, Search, Settings, Sparkles, Target, Trash2, X,
 } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import { parseSuggestedPlan, validPlanDate, type SuggestedPlan } from './chat-plan'
 import dailyQuotesByTheme from './data/daily-quotes.json'
 
 type Page = 'today' | 'plan' | 'calendar' | 'insights' | 'settings'
@@ -310,6 +312,26 @@ function App() {
     }
     setCreationKind(null)
   }
+  const applySuggestedPlan = (plan: SuggestedPlan) => {
+    const projectId = crypto.randomUUID()
+    const createdAt = todayKey()
+    const nextGoals: Goal[] = []
+    const nextTasks: Task[] = []
+    for (const goal of plan.goals) {
+      const goalId = crypto.randomUUID()
+      nextGoals.push({ id: goalId, name: goal.name, projectId, createdAt })
+      for (const task of goal.tasks) {
+        nextTasks.push({
+          id: crypto.randomUUID(), title: task.title, date: task.date, priority: 'medium',
+          scheduledAt: new Date(`2000-01-01T${task.time}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+          completed: false, createdAt, completedAt: '', projectId, goalId,
+        })
+      }
+    }
+    setProjects((current) => [...current, { id: projectId, name: plan.projectName, createdAt }])
+    setGoals((current) => [...current, ...nextGoals])
+    setTasks((current) => [...current, ...nextTasks])
+  }
   const promptToInstall = async () => {
     if (!installPrompt) return
     await installPrompt.prompt()
@@ -372,7 +394,7 @@ function App() {
       {creationKind === 'Projects' && <ProjectModal onClose={() => setCreationKind(null)} onSave={(name, deadline) => addPlanItem('Projects', name, '', '', deadline)} />}
       {creationKind === 'Goals' && <GoalModal projects={projects} initialProjectId={goalCreationProjectId} onClose={() => setCreationKind(null)} onSave={(name, projectId) => addPlanItem('Goals', name, projectId)} />}
       {deleteConfirmation && <Modal onClose={() => setDeleteConfirmation(null)}><section className="delete-confirm-content"><div className="modal-eyebrow">TAKE A MOMENT</div><h2>{deleteConfirmation.title}</h2><p>{deleteConfirmation.message}</p><div className="delete-confirm-actions"><button type="button" autoFocus className="button button-primary" onClick={() => setDeleteConfirmation(null)}>No, keep it</button><button type="button" className="button button-secondary delete-confirm-button" onClick={() => { deleteConfirmation.onConfirm(); setDeleteConfirmation(null) }}>Yes, delete</button></div></section></Modal>}
-      {showAsk && <AskModal onClose={() => setShowAsk(false)} profileInitial={profileInitial} />}
+      {showAsk && <AskModal onClose={() => setShowAsk(false)} profileInitial={profileInitial} projects={projects} goals={goals} tasks={tasks} onApplyPlan={applySuggestedPlan} />}
     </div>
   )
 }
@@ -411,11 +433,11 @@ function TodayPage({ tasks, completeToday, toggleTask, onDeleteTask, dailyQuote,
 
     <div className="today-lower-grid">
       <section className="ask-panel">
-        <div className="ask-panel-head"><span className="ask-orbit"><Sparkles size={17} /></span><span>THINKING PARTNER</span><span className="not-connected">SERVICE OFFLINE</span></div>
+        <div className="ask-panel-head"><span className="ask-orbit"><Sparkles size={17} /></span><span>THINKING PARTNER</span></div>
         <h2>Ask Pulse<span className="period">.</span></h2>
         <p>Bring an idea, a knot to untangle, or a plan that needs a first step.</p>
         <button className="ask-prompt" onClick={onAsk}><span>What would you like to work towards?</span><span className="send-circle"><ArrowUp size={17} /></span></button>
-        <div className="connection-note"><span /> Planning service isn't connected</div>
+        <div className="connection-note"><span /> Open Ask Pulse to check its connection</div>
       </section>
       <section className="day-summary">
         <div className="section-kicker"><span className="kicker-line" /> THE SMALL WINS</div>
@@ -599,7 +621,8 @@ function CalendarPage({ tasks: taskTemplates, projects, goals, reflections, sele
   const base = new Date()
   const monthDate = new Date(base.getFullYear(), base.getMonth() + monthOffset, 1)
   const selectedDateObj = parseDate(selectedDate)
-  const monthLabel = formatDate(view === 'Month' ? monthDate : selectedDateObj, { month: 'long', year: 'numeric' })
+  const headingDate = view === 'Month' ? monthDate : selectedDateObj
+  const monthLabel = `${formatDate(headingDate, { month: 'short' })}'${String(headingDate.getFullYear()).slice(-2).padStart(2, '0')}`
   const startOffset = (monthDate.getDay() + 6) % 7
   const daysInMonth = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate()
   const weekStart = new Date(selectedDateObj)
@@ -769,15 +792,84 @@ function GoalModal({ projects, initialProjectId, onClose, onSave }: { projects: 
   return <Modal onClose={onClose}><form className="modal-content" onSubmit={(event) => { event.preventDefault(); if (name.trim()) onSave(name.trim(), projectId) }}><div className="modal-eyebrow">GIVE AN INTENTION A PLACE</div><div className="modal-title-row"><h2>Create a goal</h2><button type="button" className="icon-button" aria-label="Close" onClick={onClose}><X size={18} /></button></div><label className="form-field"><span>Goal name</span><input autoFocus maxLength={80} value={name} onChange={(event) => setName(event.target.value)} placeholder="What are you moving towards?" /></label><label className="form-field"><span>Project</span><select value={projectId} onChange={(event) => setProjectId(event.target.value)}><option value="">Independent goal</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><div className="modal-footer"><button type="button" className="button button-ghost" onClick={onClose}>Cancel</button><button className="button button-primary" disabled={!name.trim()}><Plus size={15} /> Create goal</button></div></form></Modal>
 }
 
-type ChatMessage = { id: string; role: 'user' | 'assistant' | 'error'; text: string }
+type ChatMessage = { id: string; role: 'user' | 'assistant' | 'error'; text: string; plan?: SuggestedPlan; planApplied?: boolean }
+type ChatConversation = { id: string; title: string; messages: ChatMessage[] }
 type ApiChatMessage = { role: 'user' | 'assistant'; content: string }
 
-function AskModal({ onClose, profileInitial }: { onClose: () => void; profileInitial: string }) {
+function newConversation(): ChatConversation {
+  return { id: crypto.randomUUID(), title: 'New chat', messages: [] }
+}
+
+function readChatHistory(): ChatConversation[] {
+  const raw = localStorage.getItem('pulse.chats')
+  if (!raw) return []
+  const parsed: unknown = JSON.parse(raw)
+  if (!Array.isArray(parsed)) throw new Error('Saved chats have an invalid format.')
+  return parsed.map((chat: unknown) => {
+    if (typeof chat !== 'object' || chat === null || !('id' in chat) || typeof chat.id !== 'string' || !('title' in chat) || typeof chat.title !== 'string' || !('messages' in chat) || !Array.isArray(chat.messages)) throw new Error('Saved chats have an invalid format.')
+    const messages: ChatMessage[] = chat.messages.map((message: unknown) => {
+      if (typeof message !== 'object' || message === null || !('id' in message) || typeof message.id !== 'string' || !('role' in message) || (message.role !== 'user' && message.role !== 'assistant' && message.role !== 'error') || !('text' in message) || typeof message.text !== 'string') throw new Error('Saved chats have an invalid format.')
+      const plan = 'plan' in message && message.plan !== undefined ? parseSuggestedPlan(message.plan) : undefined
+      if (plan === null) throw new Error('A saved plan has an invalid format.')
+      return { id: message.id, role: message.role, text: message.text, plan, planApplied: 'planApplied' in message && message.planApplied === true }
+    })
+    return { id: chat.id, title: chat.title, messages }
+  })
+}
+
+function workspaceSnapshot(projects: Project[], goals: Goal[], tasks: Task[]) {
+  const snapshot = {
+    projects: projects.slice(0, 8).map((project) => ({ name: project.name, deadline: projectEnd(project) || null })),
+    goals: goals.slice(0, 12).map((goal) => ({ name: goal.name, project: projects.find((project) => project.id === goal.projectId)?.name || null })),
+    tasks: tasks.slice(0, 20).map((task) => ({ title: task.title, date: task.date, completed: task.isRoutine ? task.completedDates?.includes(todayKey()) ?? false : task.completed, routine: task.isRoutine ?? false, project: projects.find((project) => project.id === task.projectId)?.name || null, goal: goals.find((goal) => goal.id === task.goalId)?.name || null })),
+    note: 'This snapshot is limited to the first 8 projects, 12 goals, and 20 tasks. It may be incomplete.',
+  }
+  let encoded = JSON.stringify(snapshot)
+  while (encoded.length > 5000 && (snapshot.tasks.length || snapshot.goals.length || snapshot.projects.length)) {
+    if (snapshot.tasks.length) snapshot.tasks.pop()
+    else if (snapshot.goals.length) snapshot.goals.pop()
+    else snapshot.projects.pop()
+    encoded = JSON.stringify(snapshot)
+  }
+  return encoded
+}
+
+function AskModal({ onClose, profileInitial, projects, goals, tasks, onApplyPlan }: { onClose: () => void; profileInitial: string; projects: Project[]; goals: Goal[]; tasks: Task[]; onApplyPlan: (plan: SuggestedPlan) => void }) {
   const [draft, setDraft] = useState('')
-  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [storageError, setStorageError] = useState('')
+  const [conversations, setConversations] = useState<ChatConversation[]>(() => {
+    try { return readChatHistory() } catch (error) {
+      console.error('Could not read saved Pulse chats:', error)
+      return []
+    }
+  })
+  const [storageReadable] = useState(() => {
+    try { readChatHistory(); return true } catch { return false }
+  })
+  const [activeId, setActiveId] = useState(() => {
+    try { return readChatHistory()[0]?.id ?? '' } catch { return '' }
+  })
+  const [shareWorkspace, setShareWorkspace] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [deleteChatId, setDeleteChatId] = useState('')
+  const [reviewMessageId, setReviewMessageId] = useState('')
   const [isSending, setIsSending] = useState(false)
   const [aiConnection, setAiConnection] = useState<'checking' | 'configured' | 'connected' | 'setup-required' | 'unavailable' | 'sending'>('checking')
   const chatEndRef = useRef<HTMLDivElement>(null)
+  const historyMenuRef = useRef<HTMLButtonElement>(null)
+  const historyCloseRef = useRef<HTMLButtonElement>(null)
+  const activeChat = conversations.find((chat) => chat.id === activeId)
+  const messages = activeChat?.messages ?? []
+  useEffect(() => {
+    if (!storageReadable) return
+    try {
+      localStorage.setItem('pulse.chats', JSON.stringify(conversations))
+      setStorageError('')
+    } catch (error) {
+      console.error('Could not save Pulse chats:', error)
+      setStorageError('Chat history could not be saved in this browser. Your current conversation may be lost.')
+    }
+  }, [conversations, storageReadable])
   useEffect(() => { chatEndRef.current?.scrollIntoView({ block: 'end' }) }, [messages])
   useEffect(() => {
     let active = true
@@ -796,21 +888,44 @@ function AskModal({ onClose, profileInitial }: { onClose: () => void; profileIni
     return () => { active = false }
   }, [])
   useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (reviewMessageId) setReviewMessageId('')
+      else if (deleteChatId) {
+        setDeleteChatId('')
+        historyCloseRef.current?.focus()
+      }
+      else if (historyOpen) {
+        setHistoryOpen(false)
+        historyMenuRef.current?.focus()
+      }
+      else if (!isSending) onClose()
+    }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [onClose])
+  }, [onClose, isSending, reviewMessageId, deleteChatId, historyOpen])
+  const closeHistory = () => {
+    setHistoryOpen(false)
+    historyMenuRef.current?.focus()
+  }
+  const updateChat = (id: string, update: (chat: ChatConversation) => ChatConversation) => setConversations((current) => current.map((chat) => chat.id === id ? update(chat) : chat))
   const sendMessage = async (event: FormEvent) => {
     event.preventDefault()
     if (isSending) return
     const text = draft.trim()
     if (!text) return
+    const chat = activeChat ?? newConversation()
     const userMessage: ChatMessage = { id: crypto.randomUUID(), role: 'user', text }
-    const history: ApiChatMessage[] = [...messages, userMessage]
+    const history: ApiChatMessage[] = [...chat.messages, userMessage]
       .filter((message): message is ChatMessage & { role: 'user' | 'assistant' } => message.role === 'user' || message.role === 'assistant')
       .slice(-12)
-      .map(({ role, text: content }) => ({ role, content }))
-    setMessages((current) => [...current, userMessage])
+      .map(({ role, text: content }) => ({ role, content: content.slice(0, 2000) }))
+    while (history.length > 1 && history.reduce((total, item) => total + item.content.length, 0) > 8000) history.shift()
+    if (activeChat) updateChat(chat.id, (current) => ({ ...current, title: current.messages.length ? current.title : text.slice(0, 50), messages: [...current.messages, userMessage] }))
+    else {
+      setConversations((current) => [{ ...chat, title: text.slice(0, 50), messages: [userMessage] }, ...current])
+      setActiveId(chat.id)
+    }
     setDraft('')
     setIsSending(true)
     setAiConnection('sending')
@@ -818,7 +933,7 @@ function AskModal({ onClose, profileInitial }: { onClose: () => void; profileIni
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: history }),
+        body: JSON.stringify({ messages: history, today: todayKey(), ...(shareWorkspace ? { workspaceContext: workspaceSnapshot(projects, goals, tasks) } : {}) }),
       })
       let result: unknown
       try {
@@ -831,14 +946,16 @@ function AskModal({ onClose, profileInitial }: { onClose: () => void; profileIni
       if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Pulse AI could not complete the request.')
       const reply = payload.reply
       if (typeof reply !== 'string' || !reply.trim()) throw new Error('Pulse AI did not return a reply.')
-      setMessages((current) => [...current, { id: crypto.randomUUID(), role: 'assistant', text: reply.trim() }])
+      const plan = payload.plan === undefined ? undefined : parseSuggestedPlan(payload.plan)
+      if (plan === null) throw new Error('Pulse AI returned an invalid plan. Please ask it to try again.')
+      updateChat(chat.id, (current) => ({ ...current, messages: [...current.messages, { id: crypto.randomUUID(), role: 'assistant', text: reply.trim(), plan }] }))
       setAiConnection('connected')
     } catch (error) {
-      setMessages((current) => [...current, {
+      updateChat(chat.id, (current) => ({ ...current, messages: [...current.messages, {
         id: crypto.randomUUID(),
         role: 'error',
         text: error instanceof Error ? error.message : 'Pulse AI could not complete the request. Please try again.',
-      }])
+      }] }))
       setAiConnection('unavailable')
     } finally {
       setIsSending(false)
@@ -846,17 +963,74 @@ function AskModal({ onClose, profileInitial }: { onClose: () => void; profileIni
   }
   const startPrompt = (text: string) => setDraft(text)
   const statusLabel = aiConnection === 'connected' ? 'AI service connected' : aiConnection === 'configured' ? 'Server key configured' : aiConnection === 'sending' ? 'Pulse is thinking…' : aiConnection === 'checking' ? 'Checking AI service' : aiConnection === 'setup-required' ? 'Server key required' : 'AI service unavailable'
+  const reviewing = messages.find((message) => message.id === reviewMessageId && message.plan && !message.planApplied)
   return <div className="ask-chat-shell" role="dialog" aria-modal="true" aria-label="Ask Pulse chat">
-    <header className="chat-header"><div className="chat-header-left"><span className="ask-orbit large-orbit"><Sparkles size={19} /></span><div className="chat-title"><strong>Ask Pulse</strong><span><i />{statusLabel}</span></div></div><div className="chat-header-actions"><button className="chat-new-button" disabled={isSending} onClick={() => { setMessages([]); setDraft('') }}><Plus size={15} /><span>New chat</span></button><button className="icon-button" aria-label="Close chat" onClick={onClose}><X size={20} /></button></div></header>
+    <header className="chat-header"><div className="chat-header-left"><button ref={historyMenuRef} className="icon-button chat-history-toggle" aria-label="Open chat history" aria-expanded={historyOpen} aria-controls="chat-history" onClick={() => setHistoryOpen(true)}><Menu size={20} /></button><span className="ask-orbit large-orbit"><Sparkles size={19} /></span><div className="chat-title"><strong>Ask Pulse</strong><span><i />{statusLabel}</span></div></div><div className="chat-header-actions"><button className="icon-button" aria-label="Close chat" disabled={isSending} onClick={onClose}><X size={20} /></button></div></header>
+    {historyOpen && <div className="chat-history-overlay">
+      <button className="chat-history-scrim" aria-label="Close chat history" onClick={closeHistory} />
+      <aside className="chat-history-drawer" id="chat-history" role="dialog" aria-modal="true" aria-labelledby="chat-history-title" onKeyDown={(event) => {
+        if (event.key !== 'Tab') return
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+        const first = buttons[0]
+        const last = buttons.at(-1)
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
+      }}>
+        <div className="chat-history-heading"><div><span className="section-kicker">YOUR CONVERSATIONS</span><h2 id="chat-history-title">Chat history</h2></div><button ref={historyCloseRef} autoFocus className="icon-button" aria-label="Close chat history" onClick={closeHistory}><X size={19} /></button></div>
+        <button className="button button-secondary chat-history-new" disabled={isSending} onClick={() => { setActiveId(''); setDraft(''); setShareWorkspace(false); closeHistory() }}><Plus size={15} /> New chat</button>
+        <p className="chat-history-note">Chats are saved in this browser.</p>
+        <nav className="chat-history-list" aria-label="Previous chats">
+          {conversations.length === 0 ? <p className="chat-history-empty">Your conversations will appear here.</p> : conversations.map((chat) => <div className={`chat-history-item ${chat.id === activeId ? 'active' : ''}`} key={chat.id}>
+            <button className="chat-history-select" aria-current={chat.id === activeId ? 'true' : undefined} disabled={isSending} onClick={() => { setActiveId(chat.id); setDraft(''); setShareWorkspace(false); closeHistory() }}>{chat.title}</button>
+            <button className="icon-button chat-history-delete" aria-label={`Delete chat ${chat.title}`} disabled={isSending} onClick={() => setDeleteChatId(chat.id)}><Trash2 size={15} /></button>
+          </div>)}
+        </nav>
+      </aside>
+    </div>}
+    {(!storageReadable || storageError) && <div role="alert" className="chat-storage-error">{storageError || 'Saved chats could not be read. They have not been overwritten; new chats cannot be saved until the storage issue is resolved.'}</div>}
     <main className={`chat-scroll ${messages.length === 0 ? 'chat-scroll-empty' : ''}`}>
-      {messages.length === 0 ? <div className="chat-welcome"><span className="chat-welcome-mark"><Sparkles size={21} /></span><div className="eyebrow">A THOUGHT, A QUESTION, A PLACE TO BEGIN</div><h1>What are we<br />working towards?</h1><p>Start with whatever’s on your mind. We can shape the next step together.</p><div className="chat-starters"><button onClick={() => startPrompt('Help me turn an intention into a clear first step.')}>Find a first step <ArrowRight size={14} /></button><button onClick={() => startPrompt('Help me think through a project I want to start.')}>Think through a project <ArrowRight size={14} /></button><button onClick={() => startPrompt('Help me make a realistic plan for today.')}>Plan my day <ArrowRight size={14} /></button></div></div> : <div className="chat-thread">{messages.map((message) => {
+      {messages.length === 0 ? <div className="chat-welcome"><span className="chat-welcome-mark"><Sparkles size={21} /></span><div className="eyebrow">A THOUGHT, A QUESTION, A PLACE TO BEGIN</div><h1>What are we<br />working towards?</h1><p>Tell Pulse where you are and where you want to go. Together, you can identify the gaps and build a realistic plan.</p><div className="chat-starters"><button onClick={() => startPrompt('Help me assess the gap between where I am and where I want to be.')}>Assess my gap <ArrowRight size={14} /></button><button onClick={() => startPrompt('Help me think through a project I want to start.')}>Think through a project <ArrowRight size={14} /></button><button onClick={() => startPrompt('Help me make a realistic plan for today.')}>Plan my day <ArrowRight size={14} /></button></div></div> : <div className="chat-thread">{messages.map((message) => {
         if (message.role === 'user') return <div className="chat-message chat-user-message" key={message.id}><div className="chat-user-bubble">{message.text}</div><span className="chat-user-avatar">{profileInitial}</span></div>
-        if (message.role === 'assistant') return <div className="chat-assistant-message" key={message.id}>{message.text}</div>
+        if (message.role === 'assistant') return <div className="chat-assistant-message" key={message.id}><ReactMarkdown skipHtml components={{ a: ({ children, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer">{children}</a>, img: () => null }}>{message.text}</ReactMarkdown>{message.plan && (message.planApplied ? <p className="chat-plan-applied">Plan added to your workspace.</p> : <button type="button" className="button button-secondary chat-review-button" onClick={() => setReviewMessageId(message.id)}>Review proposed plan</button>)}</div>
         return <div className="chat-offline-notice" key={message.id} role="status"><Sparkles size={15} /><span>{message.text}</span></div>
       })}{isSending && <div className="chat-thinking" role="status"><Sparkles size={14} /> Pulse is thinking…</div>}<div ref={chatEndRef} /></div>}
     </main>
-    <form className="chat-composer-area" onSubmit={sendMessage}><div className="chat-composer-wrap"><textarea aria-label="Message Pulse" autoFocus rows={1} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} placeholder="Message Pulse…" /><button className="chat-send-button" type="submit" aria-label={isSending ? 'Pulse is responding' : 'Send message'} disabled={!draft.trim() || isSending}><ArrowUp size={18} /></button></div><div className="chat-composer-status"><span><i />Messages are sent to OpenAI to generate replies.</span><span>{statusLabel}</span></div></form>
+    <form className="chat-composer-area" onSubmit={sendMessage}><label className="chat-context-option"><input type="checkbox" checked={shareWorkspace} onChange={(event) => setShareWorkspace(event.target.checked)} disabled={isSending} /> Include a limited snapshot of my projects, goals, and tasks with each message in this chat</label><div className="chat-composer-wrap"><textarea aria-label="Message Pulse" autoFocus rows={1} maxLength={2000} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} placeholder="Message Pulse…" /><button className="chat-send-button" type="submit" aria-label={isSending ? 'Pulse is responding' : 'Send message'} disabled={!draft.trim() || isSending}><ArrowUp size={18} /></button></div><div className="chat-composer-status"><span>Messages{shareWorkspace ? ' and the selected workspace snapshot are' : ' are'} sent to OpenAI. Chats are stored on this device.</span><span>{statusLabel}</span></div></form>
+    {deleteChatId && <div className="chat-dialog-backdrop"><div className="chat-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-chat-title"><h2 id="delete-chat-title">Delete this chat?</h2><p>The saved conversation will be removed from this browser.</p><div className="modal-actions"><button className="button button-primary" autoFocus onClick={() => { setDeleteChatId(''); historyCloseRef.current?.focus() }}>No, keep it</button><button className="button button-secondary" onClick={() => { setConversations((current) => current.filter((chat) => chat.id !== deleteChatId)); if (activeId === deleteChatId) setActiveId(''); setDeleteChatId(''); historyCloseRef.current?.focus() }}>Yes, delete</button></div></div></div>}
+    {reviewing?.plan && <PlanReview plan={reviewing.plan} onCancel={() => setReviewMessageId('')} onConfirm={(plan) => { onApplyPlan(plan); updateChat(activeId, (chat) => ({ ...chat, messages: chat.messages.map((message) => message.id === reviewing.id ? { ...message, plan, planApplied: true } : message) })); setReviewMessageId('') }} />}
   </div>
+}
+
+function PlanReview({ plan, onCancel, onConfirm }: { plan: SuggestedPlan; onCancel: () => void; onConfirm: (plan: SuggestedPlan) => void }) {
+  const [edited, setEdited] = useState(plan)
+  const [error, setError] = useState('')
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    const parsed = parseSuggestedPlan(edited)
+    if (!parsed || parsed.goals.some((goal) => goal.tasks.some((task) => !validPlanDate(task.date) || task.date < todayKey() || !/^([01]\d|2[0-3]):[0-5]\d$/.test(task.time)))) {
+      setError('Give every project, goal, and task a name, and choose a future or current date and time for each task.')
+      return
+    }
+    onConfirm(parsed)
+  }
+  const updateGoal = (index: number, update: (goal: SuggestedPlan['goals'][number]) => SuggestedPlan['goals'][number]) => {
+    setEdited((current) => ({ ...current, goals: current.goals.map((goal, goalIndex) => goalIndex === index ? update(goal) : goal) }))
+  }
+  return <div className="chat-dialog-backdrop"><form className="chat-dialog plan-review" role="dialog" aria-modal="true" aria-labelledby="plan-review-title" onSubmit={submit}>
+    <div className="modal-eyebrow">NOTHING IS ADDED UNTIL YOU CONFIRM</div>
+    <h2 id="plan-review-title">Review your plan</h2>
+    <p>Edit the proposed project, goals, and tasks. Choose a date and time for each task; these will appear in Pulse’s calendar, not an external calendar.</p>
+    <label className="form-field"><span>Project</span><input required maxLength={80} value={edited.projectName} onChange={(event) => setEdited((current) => ({ ...current, projectName: event.target.value }))} /></label>
+    {edited.goals.map((goal, goalIndex) => <fieldset className="plan-review-goal" key={goalIndex}><legend>Goal {goalIndex + 1}</legend>
+      <label className="form-field"><span>Goal name</span><input required maxLength={80} value={goal.name} onChange={(event) => updateGoal(goalIndex, (current) => ({ ...current, name: event.target.value }))} /></label>
+      {goal.tasks.map((task, taskIndex) => <div className="plan-review-task" key={taskIndex}>
+        <label className="form-field"><span>Task {taskIndex + 1}</span><input required maxLength={120} value={task.title} onChange={(event) => updateGoal(goalIndex, (current) => ({ ...current, tasks: current.tasks.map((item, index) => index === taskIndex ? { ...item, title: event.target.value } : item) }))} /></label>
+        <div className="form-columns"><label className="form-field"><span>Date</span><input type="date" required min={todayKey()} value={task.date} onChange={(event) => updateGoal(goalIndex, (current) => ({ ...current, tasks: current.tasks.map((item, index) => index === taskIndex ? { ...item, date: event.target.value } : item) }))} /></label><label className="form-field"><span>Time</span><input type="time" required value={task.time} onChange={(event) => updateGoal(goalIndex, (current) => ({ ...current, tasks: current.tasks.map((item, index) => index === taskIndex ? { ...item, time: event.target.value } : item) }))} /></label></div>
+      </div>)}
+    </fieldset>)}
+    {error && <p className="plan-review-error" role="alert">{error}</p>}
+    <div className="modal-actions"><button type="button" className="button button-secondary" onClick={onCancel}>Cancel</button><button type="submit" className="button button-primary">Add plan to Pulse</button></div>
+  </form></div>
 }
 
 function Modal({ children, onClose, wide = false }: { children: ReactNode; onClose: () => void; wide?: boolean }) {
