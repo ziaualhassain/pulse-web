@@ -221,6 +221,10 @@ kbd { margin-left: 5px; padding: 3px 5px; border: 1px solid #e2e7e0; border-radi
 .project-progress-track.time-track > span { background: #c7a574; }
 .task-context { color: #677a69; }
 .routine-label { margin-left: 5px; padding: 2px 5px; border-radius: 3px; background: #f2f0e7; color: #9a8960; font-size: 7px; font-weight: 700; letter-spacing: .4px; }
+.install-button { min-height: 31px; padding: 0 10px; font-size: 9px; white-space: nowrap; }
+.install-help { margin: 0 0 12px 47px; padding: 12px 14px; border: 1px solid #e4e9e2; border-radius: 6px; background: #fbfcfa; }
+.install-help strong { color: #536257; font-size: 9px; font-weight: 600; }
+.install-help p { max-width: 560px; margin: 5px 0 0; color: #87938a; font-size: 9px; line-height: 1.55; }
 .today-quote { max-width: 510px; margin: 11px 0 0; color: #68776c; font-family: var(--serif); font-size: 16px; line-height: 1.4; }
 @media (max-width: 760px) { .today-quote { max-width: 270px; font-size: 14px; } }
 

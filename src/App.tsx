@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import {
   Activity, ArrowRight, ArrowUp, CalendarDays, Check, CheckCircle2, ChevronLeft,
   ChevronRight, Circle, Clock3, Compass, FolderKanban, Heart, Leaf,
-  ListTodo, Menu, MoreHorizontal, Plus, Search, Settings, Sparkles, Target, X,
+  Download, ListTodo, Menu, MoreHorizontal, Plus, Search, Settings, Sparkles, Target, X,
 } from 'lucide-react'
 import dailyQuotesByTheme from './data/daily-quotes.json'
 
@@ -30,6 +30,10 @@ type PlanItem = { id: string; name: string; createdAt: string }
 type Project = PlanItem & { deadline?: string }
 type Goal = PlanItem & { projectId: string }
 type LegacyCollections = { Goals: PlanItem[]; Projects: PlanItem[]; Routines: PlanItem[] }
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>
+}
 
 const navItems: { id: Page; label: string; icon: typeof Compass }[] = [
   { id: 'today', label: 'Today', icon: CheckCircle2 },
@@ -106,6 +110,8 @@ function App() {
   const [createdProjectId, setCreatedProjectId] = useState('')
   const [createdGoalId, setCreatedGoalId] = useState('')
   const [showAsk, setShowAsk] = useState(() => ['/plan/ask-pulse', '/plan/ai'].includes(window.location.pathname))
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null)
+  const [appInstalled, setAppInstalled] = useState(() => window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [taskSearch, setTaskSearch] = useState('')
   const [selectedDate, setSelectedDate] = useState(todayKey())
@@ -126,6 +132,22 @@ function App() {
     }
     scheduleNextDay()
     return () => window.clearTimeout(timer)
+  }, [])
+  useEffect(() => {
+    const handleInstallPrompt = (event: Event) => {
+      event.preventDefault()
+      setInstallPrompt(event as InstallPromptEvent)
+    }
+    const handleInstalled = () => {
+      setAppInstalled(true)
+      setInstallPrompt(null)
+    }
+    window.addEventListener('beforeinstallprompt', handleInstallPrompt)
+    window.addEventListener('appinstalled', handleInstalled)
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleInstallPrompt)
+      window.removeEventListener('appinstalled', handleInstalled)
+    }
   }, [])
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -199,6 +221,13 @@ function App() {
     }
     setCreationKind(null)
   }
+  const promptToInstall = async () => {
+    if (!installPrompt) return
+    await installPrompt.prompt()
+    const choice = await installPrompt.userChoice
+    setInstallPrompt(null)
+    if (choice.outcome === 'accepted') setAppInstalled(true)
+  }
   const todayTasks = tasksForDate(tasks, projects, todayKey())
   const completeToday = todayTasks.filter((task) => task.completed).length
 
@@ -241,7 +270,7 @@ function App() {
           {page === 'plan' && <PlanPage tab={planTab} setTab={changePlanTab} tasks={tasks} projects={projects} goals={goals} onAddTask={openTaskModal} onAddCollection={(kind) => kind === 'Goals' ? openGoalModal() : setCreationKind('Projects')} onToggleTask={toggleTask} search={taskSearch} setSearch={setTaskSearch} onAsk={() => setShowAsk(true)} />}
           {page === 'calendar' && <CalendarPage tasks={tasks} projects={projects} reflections={reflections} selectedDate={selectedDate} setSelectedDate={setSelectedDate} onSaveReflection={(date, text) => setReflections((current) => ({ ...current, [date]: text }))} onToggleTask={toggleTask} onAddTask={() => openTaskModal()} />}
           {page === 'insights' && <InsightsPage tasks={tasks} reflections={reflections} />}
-          {page === 'settings' && <SettingsPage />}
+          {page === 'settings' && <SettingsPage canInstall={Boolean(installPrompt)} isInstalled={appInstalled} onInstall={promptToInstall} />}
         </main>
       </div>
 
@@ -476,8 +505,12 @@ function InsightsPage({ tasks, reflections }: { tasks: Task[]; reflections: Reco
   </div>
 }
 
-function SettingsPage() {
-  return <div className="standard-page settings-page"><PageHeading eyebrow="MAKE IT YOURS" title="Settings" subtitle="A few details about your space." /><section className="settings-list"><div className="settings-row"><span className="settings-row-icon"><span className="avatar">P</span></span><div><strong>Personal space</strong><small>Profile details are not connected yet.</small></div><span className="settings-status">LOCAL PREVIEW</span></div><div className="settings-row"><span className="settings-row-icon"><Leaf size={18} /></span><div><strong>Appearance</strong><small>Light, quiet, and ready for the day.</small></div><span className="settings-status">LIGHT</span></div><div className="settings-row"><span className="settings-row-icon"><Sparkles size={18} /></span><div><strong>AI planning</strong><small>Connect the planning service to work with Pulse.</small></div><span className="settings-status offline-status">NOT CONNECTED</span></div><div className="settings-row"><span className="settings-row-icon"><Settings size={18} /></span><div><strong>Data & privacy</strong><small>Prototype data is stored in this browser only.</small></div><span className="settings-status">ON THIS DEVICE</span></div></section><div className="settings-version">PULSE OS <span>·</span> UI PREVIEW</div></div>
+function SettingsPage({ canInstall, isInstalled, onInstall }: { canInstall: boolean; isInstalled: boolean; onInstall: () => void }) {
+  const [showInstallHelp, setShowInstallHelp] = useState(false)
+  return <div className="standard-page settings-page"><PageHeading eyebrow="MAKE IT YOURS" title="Settings" subtitle="A few details about your space." /><section className="settings-list">
+    <div className="settings-row"><span className="settings-row-icon"><Download size={18} /></span><div><strong>Install PULSE OS</strong><small>{isInstalled ? 'PULSE is installed on this device.' : 'Keep your daily workspace close at hand.'}</small></div>{isInstalled ? <span className="settings-status">INSTALLED</span> : <button className="button button-secondary install-button" onClick={() => canInstall ? onInstall() : setShowInstallHelp((current) => !current)}>{canInstall ? 'Install app' : 'How to install'}</button>}</div>
+    {showInstallHelp && !canInstall && <div className="install-help" role="status"><strong>Add PULSE to your Home Screen</strong><p>On iPhone or iPad, open the browser Share menu and choose “Add to Home Screen.” On Android or desktop, open the browser menu and choose “Install app” or “Install PULSE OS.” Use the HTTPS site for installation.</p></div>}
+    <div className="settings-row"><span className="settings-row-icon"><span className="avatar">P</span></span><div><strong>Personal space</strong><small>Profile details are not connected yet.</small></div><span className="settings-status">LOCAL PREVIEW</span></div><div className="settings-row"><span className="settings-row-icon"><Leaf size={18} /></span><div><strong>Appearance</strong><small>Light, quiet, and ready for the day.</small></div><span className="settings-status">LIGHT</span></div><div className="settings-row"><span className="settings-row-icon"><Sparkles size={18} /></span><div><strong>AI planning</strong><small>Connect the planning service to work with Pulse.</small></div><span className="settings-status offline-status">NOT CONNECTED</span></div><div className="settings-row"><span className="settings-row-icon"><Settings size={18} /></span><div><strong>Data & privacy</strong><small>Prototype data is stored in this browser only.</small></div><span className="settings-status">ON THIS DEVICE</span></div></section><div className="settings-version">PULSE OS <span>·</span> UI PREVIEW</div></div>
 }
 
 function TaskModal({ projects, goals, initialRoutine, createdProjectId, createdGoalId, onCreateProject, onCreateGoal, onClose, onAdd }: { projects: Project[]; goals: Goal[]; initialRoutine: boolean; createdProjectId: string; createdGoalId: string; onCreateProject: () => void; onCreateGoal: (projectId?: string) => void; onClose: () => void; onAdd: (title: string, date: string, priority: Task['priority'], scheduledAt: string, projectId: string, goalId: string, isRoutine: boolean, recurrence: Recurrence) => void }) {

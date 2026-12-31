@@ -11,6 +11,10 @@ npm run dev
 
 Vite serves the app at `http://localhost:5173` when that port is free. If it is occupied, Vite selects the next available port. Create a production build with `npm run build` and preview it with `npm run preview`.
 
+## Install as a PWA
+
+Deploy over HTTPS (or use localhost for development). The app includes a web manifest, 192px/512px icons, and an offline app-shell service worker. On supported browsers, use **Settings → Install PULSE OS**. On iPhone/iPad, use the browser Share menu and choose **Add to Home Screen**. The first page visit must finish loading while online before offline startup is available.
+
 ## Planning hierarchy
 
 ```text
