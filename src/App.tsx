@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import {
   Activity, ArrowRight, ArrowUp, CalendarDays, Check, CheckCircle2, ChevronLeft,
   ChevronRight, Circle, Clock3, Compass, FolderKanban, Heart, Leaf,
-  Download, ListTodo, Menu, MoreHorizontal, Plus, Search, Settings, Sparkles, Target, X,
+  Download, ListTodo, MoreHorizontal, Plus, Search, Settings, Sparkles, Target, Trash2, X,
 } from 'lucide-react'
 import dailyQuotesByTheme from './data/daily-quotes.json'
 
@@ -22,18 +22,21 @@ type Task = {
   isRoutine?: boolean
   recurrence?: Recurrence
   completedDates?: string[]
+  endDate?: string
 }
 type Recurrence = 'daily' | 'weekly' | 'monthly'
 type TaskOccurrence = Task & { occurrenceDate: string }
 type CollectionKind = 'Goals' | 'Projects'
 type PlanItem = { id: string; name: string; createdAt: string }
-type Project = PlanItem & { deadline?: string }
-type Goal = PlanItem & { projectId: string }
+type Profile = { name: string; email: string; timeZone: string }
+type Project = PlanItem & { startDate?: string; endDate?: string; deadline?: string }
+type Goal = PlanItem & { projectId: string; startDate?: string; endDate?: string }
 type LegacyCollections = { Goals: PlanItem[]; Projects: PlanItem[]; Routines: PlanItem[] }
 type InstallPromptEvent = Event & {
   prompt: () => Promise<void>
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>
 }
+type DeleteConfirmation = { title: string; message: string; onConfirm: () => void }
 
 const navItems: { id: Page; label: string; icon: typeof Compass }[] = [
   { id: 'today', label: 'Today', icon: CheckCircle2 },
@@ -41,9 +44,18 @@ const navItems: { id: Page; label: string; icon: typeof Compass }[] = [
   { id: 'calendar', label: 'Calendar', icon: CalendarDays },
   { id: 'insights', label: 'Insights', icon: Activity },
 ]
+const mobileNavItems: { id: Page; label: string; icon: typeof Compass }[] = [
+  ...navItems,
+  { id: 'settings', label: 'Settings', icon: Settings },
+]
 const planTabs: PlanTab[] = ['Overview', 'Goals', 'Projects', 'Tasks', 'Routines', 'Ask Pulse']
 const planTabForPath = (segment?: string): PlanTab => segment === 'ai' ? 'Ask Pulse' : planTabs.find((tab) => tab.toLowerCase() === segment?.replaceAll('-', ' ')) ?? 'Overview'
 const readLegacyCollections = () => readStorage<LegacyCollections>('pulse.collections', { Goals: [], Projects: [], Routines: [] })
+const readProjects = () => readStorage<Project[]>('pulse.projects', readLegacyCollections().Projects).map((project) => ({
+  ...project,
+  startDate: project.startDate ?? project.createdAt,
+  endDate: project.endDate ?? project.deadline,
+}))
 const todayKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 const readStorage = <T,>(key: string, fallback: T): T => {
   try {
@@ -65,11 +77,16 @@ const readTasks = () => readStorage<Task[]>('pulse.tasks', []).map((task) => tas
   completed: false,
   completedAt: '',
 } : task)
-const taskOccursOn = (task: Task, date: string, projects: Project[]) => {
+const projectStart = (project: Project) => project.startDate ?? project.createdAt
+const projectEnd = (project: Project) => project.endDate ?? project.deadline
+const taskOccursOn = (task: Task, date: string, projects: Project[], goals: Goal[]) => {
   if (!task.isRoutine) return task.date === date
-  if (date < task.date) return false
-  const deadline = projects.find((project) => project.id === task.projectId)?.deadline
-  if (deadline && date > deadline) return false
+  const goal = goals.find((item) => item.id === task.goalId)
+  const projectId = goal?.projectId || task.projectId
+  const project = projects.find((item) => item.id === projectId)
+  const startDate = [task.date, goal?.startDate, project && projectStart(project)].filter((value): value is string => Boolean(value)).sort().at(-1) ?? task.date
+  const endDate = [task.endDate, goal?.endDate, project && projectEnd(project)].filter((value): value is string => Boolean(value)).sort()[0]
+  if (date < startDate || (endDate && date > endDate)) return false
   const start = parseDate(task.date)
   const occurrence = parseDate(date)
   if ((task.recurrence ?? 'daily') === 'daily') return true
@@ -77,8 +94,8 @@ const taskOccursOn = (task: Task, date: string, projects: Project[]) => {
   const lastDay = new Date(occurrence.getFullYear(), occurrence.getMonth() + 1, 0).getDate()
   return occurrence.getDate() === Math.min(start.getDate(), lastDay)
 }
-const tasksForDate = (tasks: Task[], projects: Project[], date: string): TaskOccurrence[] => tasks
-  .filter((task) => taskOccursOn(task, date, projects))
+const tasksForDate = (tasks: Task[], projects: Project[], goals: Goal[], date: string): TaskOccurrence[] => tasks
+  .filter((task) => taskOccursOn(task, date, projects, goals))
   .map((task) => {
     const completed = task.isRoutine ? task.completedDates?.includes(date) ?? false : task.completed
     return { ...task, date, completed, completedAt: completed ? date : '', occurrenceDate: date }
@@ -98,13 +115,21 @@ function App() {
     const path = window.location.pathname.split('/').filter(Boolean)
     return path[0] === 'plan' && path[1] ? planTabForPath(path[1]) : 'Overview'
   })
+  const [selectedProjectId, setSelectedProjectId] = useState(() => {
+    const [path, section, projectId] = window.location.pathname.split('/').filter(Boolean)
+    return path === 'plan' && section === 'projects' ? decodeURIComponent(projectId ?? '') : ''
+  })
   const [tasks, setTasks] = useState<Task[]>(readTasks)
-  const [projects, setProjects] = useState<Project[]>(() => readStorage<Project[]>('pulse.projects', readLegacyCollections().Projects))
+  const [projects, setProjects] = useState<Project[]>(readProjects)
   const [goals, setGoals] = useState<Goal[]>(() => readStorage<Goal[]>('pulse.goals', readLegacyCollections().Goals.map((goal) => ({ ...goal, projectId: '' }))))
   const [reflections, setReflections] = useState<Record<string, string>>(() => readStorage('pulse.reflections', {}))
+  const [profile, setProfile] = useState<Profile>(() => readStorage('pulse.profile', { name: '', email: '', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }))
   const [dailyQuote, setDailyQuote] = useState(getDailyQuote)
   const [showTaskModal, setShowTaskModal] = useState(false)
+  const [deleteConfirmation, setDeleteConfirmation] = useState<DeleteConfirmation | null>(null)
   const [newTaskIsRoutine, setNewTaskIsRoutine] = useState(false)
+  const [taskCreationProjectId, setTaskCreationProjectId] = useState('')
+  const [taskCreationGoalId, setTaskCreationGoalId] = useState('')
   const [creationKind, setCreationKind] = useState<CollectionKind | null>(null)
   const [goalCreationProjectId, setGoalCreationProjectId] = useState('')
   const [createdProjectId, setCreatedProjectId] = useState('')
@@ -115,11 +140,13 @@ function App() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [taskSearch, setTaskSearch] = useState('')
   const [selectedDate, setSelectedDate] = useState(todayKey())
+  const profileInitial = profile.name.trim().charAt(0).toUpperCase() || 'P'
 
   useEffect(() => { localStorage.setItem('pulse.tasks', JSON.stringify(tasks)) }, [tasks])
   useEffect(() => { localStorage.setItem('pulse.projects', JSON.stringify(projects)) }, [projects])
   useEffect(() => { localStorage.setItem('pulse.goals', JSON.stringify(goals)) }, [goals])
   useEffect(() => { localStorage.setItem('pulse.reflections', JSON.stringify(reflections)) }, [reflections])
+  useEffect(() => { localStorage.setItem('pulse.profile', JSON.stringify(profile)) }, [profile])
   useEffect(() => {
     let timer = 0
     const scheduleNextDay = () => {
@@ -162,9 +189,14 @@ function App() {
   useEffect(() => {
     if (window.location.pathname === '/') window.history.replaceState({}, '', '/today')
     const handlePop = () => {
-      const [path, nested] = window.location.pathname.split('/').filter(Boolean)
+      const [path, nested, projectId] = window.location.pathname.split('/').filter(Boolean)
       setPage(path === 'plan' || path === 'calendar' || path === 'insights' || path === 'settings' ? path : 'today')
-      if (path === 'plan') setPlanTab(planTabForPath(nested))
+      if (path === 'plan') {
+        setPlanTab(planTabForPath(nested))
+        setSelectedProjectId(nested === 'projects' ? decodeURIComponent(projectId ?? '') : '')
+      } else {
+        setSelectedProjectId('')
+      }
     }
     window.addEventListener('popstate', handlePop)
     return () => window.removeEventListener('popstate', handlePop)
@@ -173,19 +205,35 @@ function App() {
   const navigate = (next: Page, tab: PlanTab = 'Overview') => {
     setPage(next)
     setMobileOpen(false)
+    setSelectedProjectId('')
     if (next === 'plan') setPlanTab(tab)
     const path = next === 'plan' && tab !== 'Overview' ? `/plan/${tab.toLowerCase().replace(' ', '-')}` : `/${next}`
     window.history.pushState({}, '', path)
   }
   const changePlanTab = (tab: PlanTab) => {
     setPlanTab(tab)
+    setSelectedProjectId('')
     const path = tab === 'Overview' ? '/plan' : `/plan/${tab.toLowerCase().replace(' ', '-')}`
     window.history.pushState({}, '', path)
   }
-  const openTaskModal = (isRoutine = false) => {
+  const openProject = (projectId: string) => {
+    setPage('plan')
+    setPlanTab('Projects')
+    setSelectedProjectId(projectId)
+    setMobileOpen(false)
+    window.history.pushState({}, '', `/plan/projects/${encodeURIComponent(projectId)}`)
+  }
+  const backToProjects = () => {
+    setSelectedProjectId('')
+    setPlanTab('Projects')
+    window.history.pushState({}, '', '/plan/projects')
+  }
+  const openTaskModal = (isRoutine = false, projectId = '', goalId = '') => {
     setNewTaskIsRoutine(isRoutine)
     setCreatedProjectId('')
     setCreatedGoalId('')
+    setTaskCreationProjectId(projectId)
+    setTaskCreationGoalId(goalId)
     setShowTaskModal(true)
   }
   const openGoalModal = (projectId = '') => {
@@ -203,6 +251,7 @@ function App() {
   }
   const toggleTask = (id: string, occurrenceDate = todayKey()) => setTasks((current) => current.map((task) => {
     if (task.id !== id) return task
+    if (occurrenceDate > todayKey() || (task.isRoutine && !taskOccursOn(task, occurrenceDate, projects, goals))) return task
     if (task.isRoutine) {
       const completedDates = task.completedDates ?? []
       const isDone = completedDates.includes(occurrenceDate)
@@ -210,13 +259,53 @@ function App() {
     }
     return { ...task, completed: !task.completed, completedAt: task.completed ? '' : occurrenceDate }
   }))
-  const addPlanItem = (kind: CollectionKind, name: string, projectId = '', deadline = '') => {
+  const deleteTask = (id: string) => {
+    const task = tasks.find((item) => item.id === id)
+    if (!task) return
+    setDeleteConfirmation({
+      title: 'Are you sure you want to delete this task?',
+      message: `"${task.title}" will be permanently deleted.`,
+      onConfirm: () => setTasks((current) => current.filter((item) => item.id !== id)),
+    })
+  }
+  const deleteGoal = (id: string) => {
+    const goal = goals.find((item) => item.id === id)
+    if (!goal) return
+    const linkedTasks = tasks.filter((task) => task.goalId === id).length
+    setDeleteConfirmation({
+      title: 'Are you sure you want to delete this goal?',
+      message: `"${goal.name}" will be deleted. Its ${linkedTasks} linked task${linkedTasks === 1 ? '' : 's'} will be kept and unlinked.`,
+      onConfirm: () => {
+        setGoals((current) => current.filter((item) => item.id !== id))
+        setTasks((current) => current.map((task) => task.goalId === id
+          ? { ...task, goalId: undefined, projectId: task.projectId || goal.projectId }
+          : task))
+      },
+    })
+  }
+  const deleteProject = (id: string) => {
+    const project = projects.find((item) => item.id === id)
+    if (!project) return
+    const linkedGoals = goals.filter((goal) => goal.projectId === id).length
+    const linkedTasks = tasks.filter((task) => task.projectId === id).length
+    setDeleteConfirmation({
+      title: 'Are you sure you want to delete this project?',
+      message: `"${project.name}" will be deleted. Its ${linkedGoals} goal${linkedGoals === 1 ? '' : 's'} and ${linkedTasks} task${linkedTasks === 1 ? '' : 's'} will be kept and unlinked.`,
+      onConfirm: () => {
+        setProjects((current) => current.filter((item) => item.id !== id))
+        setGoals((current) => current.map((goal) => goal.projectId === id ? { ...goal, projectId: '' } : goal))
+        setTasks((current) => current.map((task) => task.projectId === id ? { ...task, projectId: '' } : task))
+        if (selectedProjectId === id) backToProjects()
+      },
+    })
+  }
+  const addPlanItem = (kind: CollectionKind, name: string, projectId = '', startDate = '', endDate = '') => {
     const item = { id: crypto.randomUUID(), name, createdAt: todayKey() }
     if (kind === 'Projects') {
-      setProjects((current) => [...current, { ...item, deadline: deadline || undefined }])
+      setProjects((current) => [...current, { ...item, startDate, endDate, deadline: endDate }])
       setCreatedProjectId(item.id)
     } else {
-      setGoals((current) => [...current, { ...item, projectId }])
+      setGoals((current) => [...current, { ...item, projectId, startDate, endDate }])
       setCreatedGoalId(item.id)
     }
     setCreationKind(null)
@@ -228,8 +317,9 @@ function App() {
     setInstallPrompt(null)
     if (choice.outcome === 'accepted') setAppInstalled(true)
   }
-  const todayTasks = tasksForDate(tasks, projects, todayKey())
+  const todayTasks = tasksForDate(tasks, projects, goals, todayKey())
   const completeToday = todayTasks.filter((task) => task.completed).length
+  const selectedProject = projects.find((project) => project.id === selectedProjectId)
 
   return (
     <div className="app-shell">
@@ -248,7 +338,7 @@ function App() {
         <div className="sidebar-bottom">
           {page !== 'today' && <div className="sidebar-note"><span className="note-spark"><Sparkles size={15} /></span><p>{dailyQuote}</p><span className="note-byline">DAILY NOTE</span></div>}
           <button className={`profile-button ${page === 'settings' ? 'active' : ''}`} onClick={() => navigate('settings')}>
-            <span className="avatar">P</span><span className="profile-copy"><strong>Your profile</strong><small>Personal space</small></span><MoreHorizontal size={18} />
+            <span className="avatar">{profileInitial}</span><span className="profile-copy"><strong>{profile.name || 'Your profile'}</strong><small>{profile.email || 'Personal space'}</small></span><MoreHorizontal size={18} />
           </button>
         </div>
       </aside>
@@ -256,32 +346,33 @@ function App() {
 
       <div className="main-column">
         <header className="topbar">
-          <button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobileOpen(true)}><Menu size={20} /></button>
-          <div className="breadcrumb"><span>Personal space</span><ChevronRight size={14} /><strong>{page === 'plan' ? `Plan / ${planTab}` : navItems.find((item) => item.id === page)?.label ?? 'Settings'}</strong></div>
+          <button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobileOpen(true)}><span className="brand-mark"><span /></span></button>
+          <div className="breadcrumb"><span>Personal space</span><ChevronRight size={14} /><strong>{page === 'plan' ? `Plan / ${selectedProject?.name ?? planTab}` : navItems.find((item) => item.id === page)?.label ?? 'Settings'}</strong></div>
           <div className="top-actions">
             <button className="ask-top-button" aria-label="Ask Pulse" onClick={() => setShowAsk(true)}><Sparkles size={15} /> <span>Ask Pulse</span><kbd>⌘ K</kbd></button>
             <button className="icon-button settings-button" aria-label="Settings" onClick={() => navigate('settings')}><Settings size={18} /></button>
-            <button className="avatar top-avatar" aria-label="Open profile settings" onClick={() => navigate('settings')}>P</button>
+            <button className="avatar top-avatar" aria-label={`Open profile settings for ${profile.name || 'your profile'}`} onClick={() => navigate('settings')}>{profileInitial}</button>
           </div>
         </header>
 
         <main className="page-content">
-          {page === 'today' && <TodayPage tasks={todayTasks} completeToday={completeToday} toggleTask={toggleTask} dailyQuote={dailyQuote} onAddTask={() => openTaskModal()} onAsk={() => setShowAsk(true)} onViewTasks={() => navigate('plan', 'Tasks')} onSaveReflection={(text) => setReflections((current) => ({ ...current, [todayKey()]: text }))} />}
-          {page === 'plan' && <PlanPage tab={planTab} setTab={changePlanTab} tasks={tasks} projects={projects} goals={goals} onAddTask={openTaskModal} onAddCollection={(kind) => kind === 'Goals' ? openGoalModal() : setCreationKind('Projects')} onToggleTask={toggleTask} search={taskSearch} setSearch={setTaskSearch} onAsk={() => setShowAsk(true)} />}
-          {page === 'calendar' && <CalendarPage tasks={tasks} projects={projects} reflections={reflections} selectedDate={selectedDate} setSelectedDate={setSelectedDate} onSaveReflection={(date, text) => setReflections((current) => ({ ...current, [date]: text }))} onToggleTask={toggleTask} onAddTask={() => openTaskModal()} />}
+          {page === 'today' && <TodayPage tasks={todayTasks} completeToday={completeToday} toggleTask={toggleTask} onDeleteTask={deleteTask} dailyQuote={dailyQuote} onAddTask={() => openTaskModal()} onAsk={() => setShowAsk(true)} onViewTasks={() => navigate('plan', 'Tasks')} onSaveReflection={(text) => setReflections((current) => ({ ...current, [todayKey()]: text }))} />}
+          {page === 'plan' && <PlanPage tab={planTab} setTab={changePlanTab} selectedProject={selectedProject} onOpenProject={openProject} onBackToProjects={backToProjects} tasks={tasks} projects={projects} goals={goals} onAddTask={openTaskModal} onAddGoal={openGoalModal} onDeleteTask={deleteTask} onDeleteGoal={deleteGoal} onDeleteProject={deleteProject} onAddCollection={(kind) => kind === 'Goals' ? openGoalModal() : setCreationKind('Projects')} onToggleTask={toggleTask} search={taskSearch} setSearch={setTaskSearch} onAsk={() => setShowAsk(true)} />}
+          {page === 'calendar' && <CalendarPage tasks={tasks} projects={projects} goals={goals} reflections={reflections} selectedDate={selectedDate} setSelectedDate={setSelectedDate} onSaveReflection={(date, text) => setReflections((current) => ({ ...current, [date]: text }))} onToggleTask={toggleTask} onDeleteTask={deleteTask} onAddTask={() => openTaskModal()} />}
           {page === 'insights' && <InsightsPage tasks={tasks} reflections={reflections} />}
-          {page === 'settings' && <SettingsPage canInstall={Boolean(installPrompt)} isInstalled={appInstalled} onInstall={promptToInstall} />}
+          {page === 'settings' && <SettingsPage canInstall={Boolean(installPrompt)} isInstalled={appInstalled} onInstall={promptToInstall} profile={profile} onSaveProfile={setProfile} />}
         </main>
       </div>
 
       <nav className="mobile-nav" aria-label="Mobile navigation">
-        {navItems.map(({ id, label, icon: Icon }) => <button key={id} className={page === id ? 'active' : ''} onClick={() => navigate(id)} aria-current={page === id ? 'page' : undefined}><Icon size={20} strokeWidth={1.8} /><span>{label}</span></button>)}
+        {mobileNavItems.map(({ id, label, icon: Icon }) => <button key={id} className={page === id ? 'active' : ''} onClick={() => navigate(id)} aria-current={page === id ? 'page' : undefined}><Icon size={20} strokeWidth={1.8} /><span>{label}</span></button>)}
       </nav>
 
-      {showTaskModal && <TaskModal projects={projects} goals={goals} initialRoutine={newTaskIsRoutine} createdProjectId={createdProjectId} createdGoalId={createdGoalId} onCreateProject={() => setCreationKind('Projects')} onCreateGoal={openGoalModal} onClose={() => setShowTaskModal(false)} onAdd={addTask} />}
-      {creationKind === 'Projects' && <ProjectModal onClose={() => setCreationKind(null)} onSave={(name, deadline) => addPlanItem('Projects', name, '', deadline)} />}
+      {showTaskModal && <TaskModal projects={projects} goals={goals} initialRoutine={newTaskIsRoutine} initialProjectId={taskCreationProjectId} initialGoalId={taskCreationGoalId} createdProjectId={createdProjectId} createdGoalId={createdGoalId} onCreateProject={() => setCreationKind('Projects')} onCreateGoal={openGoalModal} onClose={() => setShowTaskModal(false)} onAdd={addTask} />}
+      {creationKind === 'Projects' && <ProjectModal onClose={() => setCreationKind(null)} onSave={(name, deadline) => addPlanItem('Projects', name, '', '', deadline)} />}
       {creationKind === 'Goals' && <GoalModal projects={projects} initialProjectId={goalCreationProjectId} onClose={() => setCreationKind(null)} onSave={(name, projectId) => addPlanItem('Goals', name, projectId)} />}
-      {showAsk && <AskModal onClose={() => setShowAsk(false)} />}
+      {deleteConfirmation && <Modal onClose={() => setDeleteConfirmation(null)}><section className="delete-confirm-content"><div className="modal-eyebrow">TAKE A MOMENT</div><h2>{deleteConfirmation.title}</h2><p>{deleteConfirmation.message}</p><div className="delete-confirm-actions"><button type="button" autoFocus className="button button-primary" onClick={() => setDeleteConfirmation(null)}>No, keep it</button><button type="button" className="button button-secondary delete-confirm-button" onClick={() => { deleteConfirmation.onConfirm(); setDeleteConfirmation(null) }}>Yes, delete</button></div></section></Modal>}
+      {showAsk && <AskModal onClose={() => setShowAsk(false)} profileInitial={profileInitial} />}
     </div>
   )
 }
@@ -290,7 +381,7 @@ function PageHeading({ eyebrow, title, subtitle, action }: { eyebrow: string; ti
   return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{subtitle}</p></div>{action && <div className="heading-action">{action}</div>}</div>
 }
 
-function TodayPage({ tasks, completeToday, toggleTask, dailyQuote, onAddTask, onAsk, onViewTasks, onSaveReflection }: { tasks: TaskOccurrence[]; completeToday: number; toggleTask: (id: string, occurrenceDate?: string) => void; dailyQuote: string; onAddTask: () => void; onAsk: () => void; onViewTasks: () => void; onSaveReflection: (text: string) => void }) {
+function TodayPage({ tasks, completeToday, toggleTask, onDeleteTask, dailyQuote, onAddTask, onAsk, onViewTasks, onSaveReflection }: { tasks: TaskOccurrence[]; completeToday: number; toggleTask: (id: string, occurrenceDate?: string) => void; onDeleteTask: (id: string) => void; dailyQuote: string; onAddTask: () => void; onAsk: () => void; onViewTasks: () => void; onSaveReflection: (text: string) => void }) {
   const [reflectionOpen, setReflectionOpen] = useState(false)
   const localToday = new Date()
   const visibleTasks = tasks.slice(0, 3)
@@ -301,6 +392,7 @@ function TodayPage({ tasks, completeToday, toggleTask, dailyQuote, onAddTask, on
         <div className="eyebrow date-eyebrow"><span className="date-dot" />{formatDate(localToday, { weekday: 'long', month: 'long', day: 'numeric' })}</div>
         <h1>Make today<br className="mobile-break" /> count<span className="period">.</span></h1>
         <p className="today-quote">{dailyQuote}</p>
+        <button className="button button-primary mobile-home-add" onClick={onAddTask}><Plus size={16} /> Add a task</button>
       </div>
       <button className="button button-secondary quick-add-top" onClick={onAddTask}><Plus size={16} /> Add a task</button>
     </div>
@@ -311,7 +403,7 @@ function TodayPage({ tasks, completeToday, toggleTask, dailyQuote, onAddTask, on
         <div className="empty-illustration"><span className="empty-sun" /><span className="empty-hill hill-one" /><span className="empty-hill hill-two" /><Leaf className="empty-leaf" size={22} strokeWidth={1.4} /></div>
         <div className="empty-copy"><h3>A little room to breathe.</h3><p>What's one thing you want to get done today?</p><button className="button button-primary" onClick={onAddTask}><Plus size={16} /> Add a task</button></div>
       </div> : <div className="focus-list">
-        {visibleTasks.map((task, index) => <TaskRow key={task.id} task={task} index={index} onToggle={() => toggleTask(task.id, task.occurrenceDate)} />)}
+        {visibleTasks.map((task, index) => <TaskRow key={task.id} task={task} index={index} onToggle={() => toggleTask(task.id, task.occurrenceDate)} onDelete={() => onDeleteTask(task.id)} />)}
         {remaining > 0 && <button className="view-all-link" onClick={onViewTasks}>View all {tasks.length} tasks <ArrowRight size={15} /></button>}
         <button className="add-task-inline" onClick={onAddTask}><Plus size={16} /> Add a task</button>
       </div>}
@@ -340,12 +432,13 @@ function TodayPage({ tasks, completeToday, toggleTask, dailyQuote, onAddTask, on
   </div>
 }
 
-function TaskRow({ task, index, context, toggleDisabled = false, onToggle }: { task: Task; index: number; context?: string; toggleDisabled?: boolean; onToggle: () => void }) {
+function TaskRow({ task, index, context, toggleDisabled = false, onToggle, onDelete }: { task: Task; index: number; context?: string; toggleDisabled?: boolean; onToggle: () => void; onDelete?: () => void }) {
   return <div className={`task-row ${task.completed ? 'task-completed' : ''}`}>
     <button className="task-check" disabled={toggleDisabled} onClick={onToggle} aria-label={task.completed ? `Mark ${task.title} incomplete` : `Complete ${task.title}`}>{task.completed ? <CheckCircle2 size={21} /> : <Circle size={21} />}</button>
     <span className="task-index">0{index + 1}</span>
     <div className="task-main"><strong>{task.title}</strong><div className="task-meta"><span className={`priority-dot priority-${task.priority}`} />{task.priority} priority{task.isRoutine && <span className="routine-label">ROUTINE</span>}{context && <><span className="meta-divider">·</span><span className="task-context">{context}</span></>}{task.scheduledAt && <><span className="meta-divider">·</span><Clock3 size={12} />{task.scheduledAt}</>}</div></div>
     {task.completed ? <span className="done-label">DONE</span> : <span className="task-date-label">{task.date === todayKey() ? 'TODAY' : formatDate(parseDate(task.date), { month: 'short', day: 'numeric' }).toUpperCase()}</span>}
+    {onDelete && <button className="icon-button task-delete-button" aria-label={`Delete task ${task.title}`} title="Delete task" onClick={onDelete}><Trash2 size={15} /></button>}
   </div>
 }
 
@@ -358,11 +451,11 @@ function ReflectionInline({ onClose, onSave }: { onClose: () => void; onSave: (t
   </form>
 }
 
-function PlanPage({ tab, setTab, tasks, projects, goals, onAddTask, onAddCollection, onToggleTask, search, setSearch, onAsk }: { tab: PlanTab; setTab: (tab: PlanTab) => void; tasks: Task[]; projects: Project[]; goals: Goal[]; onAddTask: (isRoutine?: boolean) => void; onAddCollection: (kind: CollectionKind) => void; onToggleTask: (id: string, occurrenceDate?: string) => void; search: string; setSearch: (value: string) => void; onAsk: () => void }) {
+function PlanPage({ tab, setTab, selectedProject, onOpenProject, onBackToProjects, tasks, projects, goals, onAddTask, onAddGoal, onDeleteTask, onDeleteGoal, onDeleteProject, onAddCollection, onToggleTask, search, setSearch, onAsk }: { tab: PlanTab; setTab: (tab: PlanTab) => void; selectedProject?: Project; onOpenProject: (projectId: string) => void; onBackToProjects: () => void; tasks: Task[]; projects: Project[]; goals: Goal[]; onAddTask: (isRoutine?: boolean, projectId?: string, goalId?: string) => void; onAddGoal: (projectId?: string) => void; onDeleteTask: (id: string) => void; onDeleteGoal: (id: string) => void; onDeleteProject: (id: string) => void; onAddCollection: (kind: CollectionKind) => void; onToggleTask: (id: string, occurrenceDate?: string) => void; search: string; setSearch: (value: string) => void; onAsk: () => void }) {
   const tabs: PlanTab[] = ['Overview', 'Goals', 'Projects', 'Tasks', 'Routines']
   const filteredTasks = tasks.filter((task) => task.title.toLowerCase().includes(search.toLowerCase()))
   const routineTasks = tasks.filter((task) => task.isRoutine)
-  const taskForToday = (task: Task): Task | TaskOccurrence => task.isRoutine ? tasksForDate([task], projects, todayKey())[0] ?? { ...task, completed: false, completedAt: '' } : task
+  const taskForToday = (task: Task): Task | TaskOccurrence => task.isRoutine ? tasksForDate([task], projects, goals, todayKey())[0] ?? { ...task, completed: false, completedAt: '' } : task
   const collectionKind: CollectionKind | null = tab === 'Goals' || tab === 'Projects' ? tab : null
   const action = tab === 'Tasks' ? <button className="button button-primary" onClick={() => onAddTask()}><Plus size={16} /> New task</button> : tab === 'Routines' ? <button className="button button-primary" onClick={() => onAddTask(true)}><Plus size={16} /> New routine</button> : collectionKind ? <button className="button button-primary" onClick={() => onAddCollection(collectionKind)}><Plus size={16} /> Create {collectionKind === 'Goals' ? 'a goal' : 'a project'}</button> : undefined
   const taskContext = (task: Task) => {
@@ -372,6 +465,20 @@ function PlanPage({ tab, setTab, tasks, projects, goals, onAddTask, onAddCollect
   }
   const projectTasks = (projectId: string) => tasks.filter((task) => task.projectId === projectId || goals.some((goal) => goal.id === task.goalId && goal.projectId === projectId))
   const projectTaskCount = (projectId: string) => projectTasks(projectId).length
+  if (selectedProject) return <ProjectDetailPage
+    project={selectedProject}
+    goals={goals.filter((goal) => goal.projectId === selectedProject.id)}
+    tasks={projectTasks(selectedProject.id)}
+    projects={projects}
+    allGoals={goals}
+    onBack={onBackToProjects}
+    onAddTask={(isRoutine, goalId) => onAddTask(isRoutine, selectedProject.id, goalId)}
+    onAddGoal={() => onAddGoal(selectedProject.id)}
+    onDeleteProject={() => onDeleteProject(selectedProject.id)}
+    onDeleteGoal={onDeleteGoal}
+    onDeleteTask={onDeleteTask}
+    onToggleTask={onToggleTask}
+  />
   return <div className="standard-page plan-page">
     <PageHeading eyebrow="MAKE SPACE FOR WHAT MATTERS" title="Plan" subtitle="Turn your intentions into progress." action={action} />
     <div className="plan-tabs" role="tablist" aria-label="Plan sections">
@@ -384,15 +491,15 @@ function PlanPage({ tab, setTab, tasks, projects, goals, onAddTask, onAddCollect
         <section className="overview-section">
           <div className="overview-title"><div><span className="section-kicker">YOUR DIRECTION</span><h2>Projects & goals</h2></div><span className="subtle-count">{projects.length + goals.length}</span></div>
           {projects.length + goals.length === 0 ? <><div className="plan-empty-row"><span className="outline-symbol warm"><FolderKanban size={17} /></span><div><strong>No projects yet</strong><small>Start with a larger effort or create an independent goal.</small></div><button onClick={() => setTab('Projects')} aria-label="Open projects"><ArrowRight size={16} /></button></div><div className="plan-empty-row"><span className="outline-symbol"><Target size={17} /></span><div><strong>No goals yet</strong><small>Goals can belong to a project or stand on their own.</small></div><button onClick={() => setTab('Goals')} aria-label="Open goals"><ArrowRight size={16} /></button></div></> : <>
-            {projects.slice(0, 3).map((project) => <div className="hierarchy-project" key={project.id}><span className="outline-symbol warm"><FolderKanban size={17} /></span><div><strong>{project.name}</strong><small>{goals.filter((goal) => goal.projectId === project.id).length} goals · {projectTaskCount(project.id)} tasks</small>{goals.filter((goal) => goal.projectId === project.id).length > 0 && <small className="hierarchy-children">{goals.filter((goal) => goal.projectId === project.id).map((goal) => goal.name).join(' · ')}</small>}</div></div>)}
+            {projects.slice(0, 3).map((project) => <button className="hierarchy-project project-link" key={project.id} onClick={() => onOpenProject(project.id)} aria-label={`Open project ${project.name}`}><span className="outline-symbol warm"><FolderKanban size={17} /></span><span className="hierarchy-project-copy"><strong>{project.name}</strong><small>{goals.filter((goal) => goal.projectId === project.id).length} goals · {projectTaskCount(project.id)} tasks</small>{goals.filter((goal) => goal.projectId === project.id).length > 0 && <small className="hierarchy-children">{goals.filter((goal) => goal.projectId === project.id).map((goal) => goal.name).join(' · ')}</small>}</span><ArrowRight size={16} /></button>)}
             {goals.filter((goal) => !goal.projectId || !projects.some((project) => project.id === goal.projectId)).slice(0, 3).map((goal) => <div className="plan-empty-row" key={goal.id}><span className="outline-symbol"><Target size={17} /></span><div><strong>{goal.name}</strong><small>Independent goal · {tasks.filter((task) => task.goalId === goal.id).length} tasks</small></div></div>)}
           </>}
         </section>
       </div>
-      <section className="recent-tasks"><div className="overview-title"><div><span className="section-kicker">KEEP IT MOVING</span><h2>Tasks</h2></div><button className="text-action" onClick={() => setTab('Tasks')}>View all <ArrowRight size={14} /></button></div>{tasks.length === 0 ? <div className="tasks-overview-empty"><ListTodo size={18} /><span>Nothing on your list yet.</span><button onClick={() => onAddTask()}>Add a task <Plus size={14} /></button></div> : tasks.slice(0, 3).map((task, index) => <TaskRow key={task.id} task={taskForToday(task)} index={index} context={taskContext(task)} toggleDisabled={Boolean(task.isRoutine && !taskOccursOn(task, todayKey(), projects))} onToggle={() => onToggleTask(task.id, todayKey())} />)}</section>
+      <section className="recent-tasks"><div className="overview-title"><div><span className="section-kicker">KEEP IT MOVING</span><h2>Tasks</h2></div><button className="text-action" onClick={() => setTab('Tasks')}>View all <ArrowRight size={14} /></button></div>{tasks.length === 0 ? <div className="tasks-overview-empty"><ListTodo size={18} /><span>Nothing on your list yet.</span><button onClick={() => onAddTask()}>Add a task <Plus size={14} /></button></div> : tasks.slice(0, 3).map((task, index) => <TaskRow key={task.id} task={taskForToday(task)} index={index} context={taskContext(task)} toggleDisabled={Boolean(task.isRoutine && !taskOccursOn(task, todayKey(), projects, goals))} onToggle={() => onToggleTask(task.id, todayKey())} onDelete={() => onDeleteTask(task.id)} />)}</section>
     </div>}
-    {tab === 'Tasks' && <section className="tasks-full"><div className="task-toolbar"><label className="search-box"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tasks" /></label><span className="task-total">{filteredTasks.length} {filteredTasks.length === 1 ? 'task' : 'tasks'}</span></div>{filteredTasks.length === 0 ? <EmptyCollection icon={<ListTodo size={22} />} title={search ? 'No matching tasks.' : 'Nothing on your list yet.'} text={search ? 'Try a different search.' : 'Give your next step somewhere to land.'} action={!search && <button className="button button-secondary" onClick={() => onAddTask()}><Plus size={15} /> Add a task</button>} /> : <div className="task-table">{filteredTasks.map((task, index) => <TaskRow key={task.id} task={taskForToday(task)} index={index} context={taskContext(task)} toggleDisabled={Boolean(task.isRoutine && !taskOccursOn(task, todayKey(), projects))} onToggle={() => onToggleTask(task.id, todayKey())} />)}</div>}</section>}
-    {tab === 'Goals' && <section className="collection-section"><div className="collection-heading"><div><span className="section-kicker">YOUR OWN PACE</span><h2>Goals worth growing.</h2><p>Choose a direction and, if it helps, connect it to a larger project.</p></div></div>{goals.length === 0 ? <EmptyCollection icon={<Target size={22} />} title="No goals yet." text="Goals can belong to a project or stand on their own." action={<button className="button button-primary" onClick={() => onAddCollection('Goals')}><Plus size={15} /> Create a goal</button>} /> : <div className="collection-items">{goals.map((goal) => <div className="collection-item" key={goal.id}><span className="collection-item-icon"><Target size={17} /></span><span className="collection-item-copy"><strong>{goal.name}</strong><small>{projects.find((project) => project.id === goal.projectId)?.name ?? 'Independent goal'} · {tasks.filter((task) => task.goalId === goal.id).length} tasks</small></span><span className="collection-item-kind">GOAL</span></div>)}</div>}</section>}
+    {tab === 'Tasks' && <section className="tasks-full"><div className="task-toolbar"><label className="search-box"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tasks" /></label><span className="task-total">{filteredTasks.length} {filteredTasks.length === 1 ? 'task' : 'tasks'}</span></div>{filteredTasks.length === 0 ? <EmptyCollection icon={<ListTodo size={22} />} title={search ? 'No matching tasks.' : 'Nothing on your list yet.'} text={search ? 'Try a different search.' : 'Give your next step somewhere to land.'} action={!search && <button className="button button-secondary" onClick={() => onAddTask()}><Plus size={15} /> Add a task</button>} /> : <div className="task-table">{filteredTasks.map((task, index) => <TaskRow key={task.id} task={taskForToday(task)} index={index} context={taskContext(task)} toggleDisabled={Boolean(task.isRoutine && !taskOccursOn(task, todayKey(), projects, goals))} onToggle={() => onToggleTask(task.id, todayKey())} onDelete={() => onDeleteTask(task.id)} />)}</div>}</section>}
+    {tab === 'Goals' && <section className="collection-section"><div className="collection-heading"><div><span className="section-kicker">YOUR OWN PACE</span><h2>Goals worth growing.</h2><p>Choose a direction and, if it helps, connect it to a larger project.</p></div></div>{goals.length === 0 ? <EmptyCollection icon={<Target size={22} />} title="No goals yet." text="Goals can belong to a project or stand on their own." action={<button className="button button-primary" onClick={() => onAddCollection('Goals')}><Plus size={15} /> Create a goal</button>} /> : <div className="collection-items">{goals.map((goal) => <div className="collection-item" key={goal.id}><span className="collection-item-icon"><Target size={17} /></span><span className="collection-item-copy"><strong>{goal.name}</strong><small>{projects.find((project) => project.id === goal.projectId)?.name ?? 'Independent goal'} · {tasks.filter((task) => task.goalId === goal.id).length} tasks</small></span><span className="collection-item-kind">GOAL</span><button className="icon-button item-delete-button" aria-label={`Delete goal ${goal.name}`} title="Delete goal" onClick={() => onDeleteGoal(goal.id)}><Trash2 size={15} /></button></div>)}</div>}</section>}
     {tab === 'Projects' && <section className="collection-section"><div className="collection-heading"><div><span className="section-kicker">THE BIG PICTURE</span><h2>Projects</h2><p>Projects hold related goals and the tasks that move them forward.</p></div></div>{projects.length === 0 ? <EmptyCollection icon={<FolderKanban size={22} />} title="No projects yet." text="Projects can stand on their own. Goals can also remain independent." action={<button className="button button-primary" onClick={() => onAddCollection('Projects')}><Plus size={15} /> Create a project</button>} /> : <div className="project-list">{projects.map((project) => {
       const projectGoals = goals.filter((goal) => goal.projectId === project.id)
       const taskItems = projectTasks(project.id)
@@ -405,7 +512,7 @@ function PlanPage({ tab, setTab, tasks, projects, goals, onAddTask, onAddCollect
       const elapsedDays = daysLeft === null ? 0 : Math.min(totalDays, Math.max(0, totalDays - daysLeft))
       const timeProgress = totalDays ? Math.round(elapsedDays / totalDays * 100) : 0
       return <section className="project-group" key={project.id}>
-        <div className="project-group-heading"><span className="collection-item-icon warm-project"><FolderKanban size={17} /></span><div><strong>{project.name}</strong><small>{projectGoals.length} goals · {taskItems.length} tasks</small></div></div>
+        <div className="project-group-heading"><button className="project-open-button" aria-label={`Open project ${project.name}`} onClick={() => onOpenProject(project.id)}><span className="collection-item-icon warm-project"><FolderKanban size={17} /></span><span><strong>{project.name}</strong><small>{projectGoals.length} goals · {taskItems.length} tasks</small></span><ArrowRight size={16} /></button><button className="icon-button item-delete-button" aria-label={`Delete project ${project.name}`} title="Delete project" onClick={() => onDeleteProject(project.id)}><Trash2 size={15} /></button></div>
         <div className="project-progress">
           <div className="project-progress-heading"><span>Task progress</span><strong>{completedCount} / {taskItems.length} complete</strong></div>
           <div className="project-progress-track"><span style={{ width: `${taskProgress}%` }} /></div>
@@ -415,7 +522,7 @@ function PlanPage({ tab, setTab, tasks, projects, goals, onAddTask, onAddCollect
         {projectGoals.length === 0 ? <p className="project-no-goals">No goals in this project yet.</p> : projectGoals.map((goal) => <div className="nested-goal-row" key={goal.id}><span className="nested-goal-mark"><Target size={14} /></span><div><strong>{goal.name}</strong><small>{tasks.filter((task) => task.goalId === goal.id).length} tasks</small></div></div>)}
       </section>
     })}</div>}</section>}
-    {tab === 'Routines' && <section className="collection-section"><div className="collection-heading"><div><span className="section-kicker">REPEATABLE TASKS</span><h2>Routines</h2><p>Routines appear on their scheduled dates and can still belong to a project or goal.</p></div></div>{routineTasks.length === 0 ? <EmptyCollection icon={<Clock3 size={22} />} title="No routines yet." text="Create a task and mark it as a routine. It can still be assigned to a project and goal." action={<button className="button button-primary" onClick={() => onAddTask(true)}><Plus size={15} /> Create a routine</button>} /> : <div className="task-table">{routineTasks.map((task, index) => <TaskRow key={task.id} task={taskForToday(task)} index={index} context={taskContext(task)} toggleDisabled={!taskOccursOn(task, todayKey(), projects)} onToggle={() => onToggleTask(task.id, todayKey())} />)}</div>}</section>}
+    {tab === 'Routines' && <section className="collection-section"><div className="collection-heading"><div><span className="section-kicker">REPEATABLE TASKS</span><h2>Routines</h2><p>Routines appear on their scheduled dates and can still belong to a project or goal.</p></div></div>{routineTasks.length === 0 ? <EmptyCollection icon={<Clock3 size={22} />} title="No routines yet." text="Create a task and mark it as a routine. It can still be assigned to a project and goal." action={<button className="button button-primary" onClick={() => onAddTask(true)}><Plus size={15} /> Create a routine</button>} /> : <div className="task-table">{routineTasks.map((task, index) => <TaskRow key={task.id} task={taskForToday(task)} index={index} context={taskContext(task)} toggleDisabled={!taskOccursOn(task, todayKey(), projects, goals)} onToggle={() => onToggleTask(task.id, todayKey())} onDelete={() => onDeleteTask(task.id)} />)}</div>}</section>}
   </div>
 }
 
@@ -423,7 +530,70 @@ function EmptyCollection({ icon, title, text, action }: { icon: ReactNode; title
   return <div className="collection-empty"><span className="collection-empty-icon">{icon}</span><h3>{title}</h3><p>{text}</p>{action}</div>
 }
 
-function CalendarPage({ tasks: taskTemplates, projects, reflections, selectedDate, setSelectedDate, onSaveReflection, onToggleTask, onAddTask }: { tasks: Task[]; projects: Project[]; reflections: Record<string, string>; selectedDate: string; setSelectedDate: (date: string) => void; onSaveReflection: (date: string, text: string) => void; onToggleTask: (id: string, occurrenceDate?: string) => void; onAddTask: () => void }) {
+function ProjectDetailPage({ project, goals, tasks, projects, allGoals, onBack, onAddTask, onAddGoal, onDeleteProject, onDeleteGoal, onDeleteTask, onToggleTask }: { project: Project; goals: Goal[]; tasks: Task[]; projects: Project[]; allGoals: Goal[]; onBack: () => void; onAddTask: (isRoutine: boolean, goalId?: string) => void; onAddGoal: () => void; onDeleteProject: () => void; onDeleteGoal: (id: string) => void; onDeleteTask: (id: string) => void; onToggleTask: (id: string, occurrenceDate?: string) => void }) {
+  const taskCount = tasks.length
+  const routineCount = tasks.filter((task) => task.isRoutine).length
+  const completedCount = tasks.filter((task) => task.isRoutine
+    ? task.completedDates?.includes(todayKey())
+    : task.completed).length
+  const projectStartDate = projectStart(project)
+  const projectEndDate = projectEnd(project)
+  const durationInDays = (start: string, end: string) => Math.max(1, Math.ceil((parseDate(end).getTime() - parseDate(start).getTime()) / 86400000) + 1)
+  const displayDate = (date: string) => formatDate(parseDate(date), { month: 'short', day: 'numeric', year: 'numeric' })
+  const taskForToday = (task: Task): TaskOccurrence | Task => task.isRoutine
+    ? tasksForDate([task], projects, allGoals, todayKey())[0] ?? { ...task, completed: false, completedAt: '' }
+    : task
+  const addGoalTask = (goalId: string) => onAddTask(false, goalId)
+  return <div className="standard-page project-detail-page">
+    <div className="project-detail-back"><button className="button button-secondary" onClick={onBack}><ChevronLeft size={15} /> All projects</button></div>
+    <div className="project-detail-heading">
+      <div><div className="eyebrow">PROJECT OVERVIEW</div><h1>{project.name}</h1><p>Goals, tasks, and routines connected to this project.</p></div>
+      <button className="button button-secondary project-delete-action" onClick={onDeleteProject}><Trash2 size={15} /> Delete project</button>
+    </div>
+    <section className="project-detail-summary" aria-label="Project summary">
+      <div><span>STARTED</span><strong>{displayDate(projectStartDate)}</strong></div>
+      <div><span>END DATE</span><strong>{projectEndDate ? displayDate(projectEndDate) : 'Not set'}</strong></div>
+      <div><span>DURATION</span><strong>{projectEndDate ? `${durationInDays(projectStartDate, projectEndDate)} days` : 'Ongoing'}</strong></div>
+      <div><span>GOALS</span><strong>{goals.length}</strong></div>
+      <div><span>TASKS</span><strong>{taskCount - routineCount}</strong></div>
+      <div><span>ROUTINES</span><strong>{routineCount}</strong></div>
+    </section>
+    <div className="project-detail-progress"><div><span>Completed today</span><strong>{completedCount} / {taskCount}</strong></div><span className="project-detail-progress-track"><span style={{ width: `${taskCount ? Math.round(completedCount / taskCount * 100) : 0}%` }} /></span></div>
+    <section className="project-detail-section">
+      <div className="project-detail-section-heading"><div><span className="section-kicker">CONNECTED DIRECTION</span><h2>Goals</h2></div><button className="button button-secondary" onClick={onAddGoal}><Plus size={14} /> Add goal</button></div>
+      {goals.length ? <div className="project-detail-goals">{goals.map((goal) => {
+        const goalTasks = tasks.filter((task) => task.goalId === goal.id)
+        const goalStartDate = goal.startDate
+        const goalEndDate = goal.endDate
+        return <article className="project-detail-goal" key={goal.id}>
+          <div className="project-detail-goal-heading"><span className="collection-item-icon"><Target size={16} /></span><div><strong>{goal.name}</strong><small>{goalTasks.length} linked {goalTasks.length === 1 ? 'item' : 'items'}{goal.createdAt ? ` · Added ${displayDate(goal.createdAt)}` : ''}</small></div><button className="icon-button item-delete-button" aria-label={`Delete goal ${goal.name}`} onClick={() => onDeleteGoal(goal.id)}><Trash2 size={15} /></button></div>
+          {(goalStartDate || goalEndDate) && <div className="project-detail-date-line"><CalendarDays size={14} /><span>{goalStartDate ? displayDate(goalStartDate) : 'Start date not set'} – {goalEndDate ? displayDate(goalEndDate) : 'End date not set'}</span>{goalStartDate && goalEndDate && <strong>{durationInDays(goalStartDate, goalEndDate)} days</strong>}</div>}
+          <button className="text-action project-add-goal-task" onClick={() => addGoalTask(goal.id)}><Plus size={14} /> Add task to this goal</button>
+        </article>
+      })}</div> : <EmptyCollection icon={<Target size={22} />} title="No goals connected yet." text="Add a task to this project, or create a goal from the Goals section." />}
+    </section>
+    <section className="project-detail-section">
+      <div className="project-detail-section-heading"><div><span className="section-kicker">WORK IN PROGRESS</span><h2>Tasks & routines</h2></div><div className="project-detail-actions"><button className="button button-secondary" onClick={() => onAddTask(false)}><Plus size={14} /> Add task</button><button className="button button-secondary" onClick={() => onAddTask(true)}><Plus size={14} /> Add routine</button></div></div>
+      {tasks.length ? <div className="project-detail-task-list">{tasks.map((task) => <ProjectTaskCard key={task.id} task={taskForToday(task)} goalName={goals.find((goal) => goal.id === task.goalId)?.name} canToggle={!task.isRoutine || taskOccursOn(task, todayKey(), projects, allGoals)} onToggle={() => onToggleTask(task.id, todayKey())} onDelete={() => onDeleteTask(task.id)} displayDate={displayDate} />)}</div> : <EmptyCollection icon={<ListTodo size={22} />} title="No tasks in this project yet." text="Add a task or routine to get started." />}
+    </section>
+  </div>
+}
+
+function ProjectTaskCard({ task, goalName, canToggle, onToggle, onDelete, displayDate }: { task: Task; goalName?: string; canToggle: boolean; onToggle: () => void; onDelete: () => void; displayDate: (date: string) => string }) {
+  const completionLabel = task.isRoutine
+    ? `${task.completed ? 'Done today' : 'Not done today'} · ${task.completedDates?.length ?? 0} completions`
+    : task.completed ? 'Completed' : 'Open'
+  const routineDuration = task.isRoutine && task.endDate
+    ? Math.max(1, Math.ceil((parseDate(task.endDate).getTime() - parseDate(task.date).getTime()) / 86400000) + 1)
+    : null
+  return <article className={`project-detail-task ${task.completed ? 'task-completed' : ''}`}>
+    <button className="task-check" disabled={!canToggle} aria-label={task.completed ? `Mark ${task.title} incomplete` : `Complete ${task.title}`} onClick={onToggle}>{task.completed ? <CheckCircle2 size={20} /> : <Circle size={20} />}</button>
+    <div className="project-detail-task-copy"><strong>{task.title}</strong><div className="project-detail-task-meta"><span className={`priority-dot priority-${task.priority}`} />{task.priority} priority{goalName && <><span className="meta-divider">·</span>{goalName}</>}</div><div className="project-detail-task-dates">{task.createdAt && <span>Added {displayDate(task.createdAt)}</span>}{task.isRoutine ? <><span>Starts {displayDate(task.date)}</span>{task.endDate && <span>Ends {displayDate(task.endDate)}</span>}{routineDuration && <span>{routineDuration} days</span>}<span>Repeats {(task.recurrence ?? 'daily').charAt(0).toUpperCase() + (task.recurrence ?? 'daily').slice(1)}</span>{task.scheduledAt && <span>{task.scheduledAt}</span>}</> : <><span>Due {displayDate(task.date)}</span>{task.scheduledAt && <span>{task.scheduledAt}</span>}</>}<span>{completionLabel}</span></div></div>
+    <button className="icon-button task-delete-button" aria-label={`Delete task ${task.title}`} onClick={onDelete}><Trash2 size={15} /></button>
+  </article>
+}
+
+function CalendarPage({ tasks: taskTemplates, projects, goals, reflections, selectedDate, setSelectedDate, onSaveReflection, onToggleTask, onDeleteTask, onAddTask }: { tasks: Task[]; projects: Project[]; goals: Goal[]; reflections: Record<string, string>; selectedDate: string; setSelectedDate: (date: string) => void; onSaveReflection: (date: string, text: string) => void; onToggleTask: (id: string, occurrenceDate?: string) => void; onDeleteTask: (id: string) => void; onAddTask: () => void }) {
   const [monthOffset, setMonthOffset] = useState(0)
   const [view, setView] = useState<'Month' | 'Week' | 'Day'>('Month')
   const base = new Date()
@@ -446,7 +616,7 @@ function CalendarPage({ tasks: taskTemplates, projects, reflections, selectedDat
     return { day, key }
   })
   const visibleDates = [...new Set([selectedDate, ...weekDates.map((day) => day.key), ...calendarCells.flatMap((cell) => cell ? [cell.key] : [])])]
-  const tasks: TaskOccurrence[] = [...taskTemplates.filter((task) => !task.isRoutine).map((task) => ({ ...task, occurrenceDate: task.date })), ...taskTemplates.filter((task) => task.isRoutine).flatMap((task) => visibleDates.flatMap((date) => tasksForDate([task], projects, date)))]
+  const tasks: TaskOccurrence[] = [...taskTemplates.filter((task) => !task.isRoutine).map((task) => ({ ...task, occurrenceDate: task.date })), ...taskTemplates.filter((task) => task.isRoutine).flatMap((task) => visibleDates.flatMap((date) => tasksForDate([task], projects, goals, date)))]
   const selectedTasks = tasks.filter((task) => task.date === selectedDate)
   const completedOnDate = taskTemplates.filter((task) => task.isRoutine ? task.completedDates?.includes(selectedDate) : task.completedAt === selectedDate)
   const weekDays = weekDates.map((day) => ({ ...day, count: tasks.filter((task) => task.date === day.key).length }))
@@ -465,18 +635,18 @@ function CalendarPage({ tasks: taskTemplates, projects, reflections, selectedDat
       <div className="calendar-toolbar"><div className="month-navigation"><button className="icon-button" aria-label={view === 'Month' ? 'Previous month' : view === 'Week' ? 'Previous week' : 'Previous day'} onClick={() => moveCalendar(-1)}><ChevronLeft size={18} /></button><h2>{monthLabel}</h2><button className="icon-button" aria-label={view === 'Month' ? 'Next month' : view === 'Week' ? 'Next week' : 'Next day'} onClick={() => moveCalendar(1)}><ChevronRight size={18} /></button><button className="today-button" onClick={goToToday}>Today</button></div><div className="view-switch" role="group" aria-label="Calendar view">{(['Month', 'Week', 'Day'] as const).map((item) => <button key={item} className={view === item ? 'active' : ''} onClick={() => setView(item)}>{item}</button>)}</div></div>
       {view === 'Month' ? <><div className="calendar-weekdays">{['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'].map((day) => <span key={day}>{day}</span>)}</div><div className="calendar-grid">{calendarCells.map((cell, index) => cell ? <button key={cell.key} className={`calendar-day ${selectedDate === cell.key ? 'selected' : ''} ${cell.key === todayKey() ? 'is-today' : ''}`} onClick={() => setSelectedDate(cell.key)}><span className="calendar-day-number">{cell.day}</span><span className="calendar-dots">{tasks.filter((task) => task.date === cell.key).slice(0, 3).map((task) => <i key={task.id} className={task.scheduledAt ? 'scheduled-dot' : 'due-dot'} title={task.scheduledAt ? 'Scheduled task' : 'Due date, not scheduled'} />)}</span></button> : <div className="calendar-day blank" key={`blank-${index}`} />)}</div><div className="calendar-legend"><span><i className="scheduled-dot" /> Scheduled</span><span><i className="due-dot" /> Due, unscheduled</span></div></> : view === 'Week' ? <div className="week-view"><div className="week-day-strip">{weekDays.map(({ date, key, count }) => <button key={key} className={selectedDate === key ? 'active' : ''} onClick={() => setSelectedDate(key)}><span>{formatDate(date, { weekday: 'short' })}</span><strong>{formatDate(date, { day: 'numeric' })}</strong><small>{count ? `${count} ${count === 1 ? 'task' : 'tasks'}` : '—'}</small></button>)}</div><div className="week-agenda">{selectedTasks.length === 0 ? <div className="agenda-empty"><span className="agenda-rule" /><div><strong>A little open space.</strong><p>No commitments for {formatDate(selectedDateObj, { weekday: 'long' })}.</p></div></div> : selectedTasks.map((task) => <div className="agenda-item" key={task.id}><span className={`agenda-item-dot ${task.scheduledAt ? 'scheduled' : ''}`} /><div><strong>{task.title}</strong><small>{task.scheduledAt ? `Scheduled · ${task.scheduledAt}` : 'Due date · not scheduled'}</small></div><span className="agenda-item-status">{task.completed ? 'COMPLETE' : 'TASK'}</span></div>)}</div></div> : <div className="agenda-view"><div className="agenda-date"><span>{formatDate(selectedDateObj, { weekday: 'long' })}</span><strong>{formatDate(selectedDateObj, { day: '2-digit' })}</strong><small>{formatDate(selectedDateObj, { month: 'long', year: 'numeric' })}</small></div><div className="agenda-items">{selectedTasks.length === 0 ? <div className="agenda-empty"><span className="agenda-rule" /><div><strong>A little open space.</strong><p>No commitments for this day.</p></div></div> : selectedTasks.map((task) => <div className="agenda-item" key={task.id}><span className={`agenda-item-dot ${task.scheduledAt ? 'scheduled' : ''}`} /><div><strong>{task.title}</strong><small>{task.scheduledAt ? `Scheduled · ${task.scheduledAt}` : 'Due date · not scheduled'}</small></div><span className="agenda-item-status">{task.completed ? 'COMPLETE' : 'TASK'}</span></div>)}</div></div>}
     </section>
-    <SelectedDayHistory key={selectedDate} date={selectedDate} scheduledTasks={selectedTasks} completedTasks={completedOnDate} reflection={reflections[selectedDate] ?? ''} onToggleTask={onToggleTask} onSave={(text) => onSaveReflection(selectedDate, text)} />
+    <SelectedDayHistory key={selectedDate} date={selectedDate} scheduledTasks={selectedTasks} completedTasks={completedOnDate} reflection={reflections[selectedDate] ?? ''} onToggleTask={onToggleTask} onDeleteTask={onDeleteTask} onSave={(text) => onSaveReflection(selectedDate, text)} />
     <div className="calendar-footnote"><span className="footnote-icon"><Clock3 size={15} /></span><p>Due dates and scheduled time are different. Nothing gets a calendar slot unless you choose one.</p></div>
   </div>
 }
 
-function SelectedDayHistory({ date, scheduledTasks, completedTasks, reflection, onToggleTask, onSave }: { date: string; scheduledTasks: TaskOccurrence[]; completedTasks: Task[]; reflection: string; onToggleTask: (id: string, occurrenceDate?: string) => void; onSave: (text: string) => void }) {
+function SelectedDayHistory({ date, scheduledTasks, completedTasks, reflection, onToggleTask, onDeleteTask, onSave }: { date: string; scheduledTasks: TaskOccurrence[]; completedTasks: Task[]; reflection: string; onToggleTask: (id: string, occurrenceDate?: string) => void; onDeleteTask: (id: string) => void; onSave: (text: string) => void }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(reflection)
   const selectedDate = parseDate(date)
   return <section className="selected-day-history" aria-label="Selected day history">
     <div className="day-history-heading"><div><span className="section-kicker">DAY IN REVIEW</span><h2>{formatDate(selectedDate, { weekday: 'long', month: 'long', day: 'numeric' })}</h2></div><span className="day-history-count">{completedTasks.length} completed</span></div>
-    <section className="selected-day-tasks"><div className="day-history-section-heading"><ListTodo size={16} /><h3>Tasks for this day</h3></div>{scheduledTasks.length === 0 ? <p className="day-history-empty">No tasks scheduled or due this day.</p> : <div className="task-table">{scheduledTasks.map((task, index) => <TaskRow key={task.id} task={task} index={index} onToggle={() => onToggleTask(task.id, date)} />)}</div>}</section>
+    <section className="selected-day-tasks"><div className="day-history-section-heading"><ListTodo size={16} /><h3>Tasks for this day</h3></div>{scheduledTasks.length === 0 ? <p className="day-history-empty">No tasks scheduled or due this day.</p> : <div className="task-table">{scheduledTasks.map((task, index) => <TaskRow key={task.id} task={task} index={index} onToggle={() => onToggleTask(task.id, date)} onDelete={() => onDeleteTask(task.id)} />)}</div>}</section>
     <div className="day-history-columns">
       <section className="day-history-section"><div className="day-history-section-heading"><CheckCircle2 size={16} /><h3>Done that day</h3></div>{completedTasks.length === 0 ? <p className="day-history-empty">No tasks marked complete on this date.</p> : <ul className="completed-day-list">{completedTasks.map((task) => <li key={task.id}><CheckCircle2 size={16} /><span>{task.title}</span>{task.isRoutine && <small>ROUTINE</small>}</li>)}</ul>}</section>
       <section className="day-history-section reflection-day-section"><div className="day-history-section-heading"><Heart size={16} /><h3>Reflection</h3>{!editing && <button className="text-action" onClick={() => { setDraft(reflection); setEditing(true) }}>{reflection ? 'Edit' : 'Add'}</button>}</div>{editing ? <form className="day-reflection-form" onSubmit={(event) => { event.preventDefault(); onSave(draft.trim()); setEditing(false) }}><textarea aria-label="Reflection for selected date" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="A thought to carry forward…" /><div><span>Saved on this device</span><button className="button button-primary" type="submit" disabled={!draft.trim()}>Save reflection</button><button className="button button-ghost" type="button" onClick={() => setEditing(false)}>Cancel</button></div></form> : reflection ? <p className="day-reflection-text">{reflection}</p> : <p className="day-history-empty">No reflection saved for this date.</p>}</section>
@@ -505,22 +675,64 @@ function InsightsPage({ tasks, reflections }: { tasks: Task[]; reflections: Reco
   </div>
 }
 
-function SettingsPage({ canInstall, isInstalled, onInstall }: { canInstall: boolean; isInstalled: boolean; onInstall: () => void }) {
+function SettingsPage({ canInstall, isInstalled, onInstall, profile, onSaveProfile }: { canInstall: boolean; isInstalled: boolean; onInstall: () => void; profile: Profile; onSaveProfile: (profile: Profile) => void }) {
   const [showInstallHelp, setShowInstallHelp] = useState(false)
+  const [showProfileEditor, setShowProfileEditor] = useState(false)
+  const [aiConnection, setAiConnection] = useState<'checking' | 'configured' | 'setup-required' | 'unavailable'>('checking')
+  useEffect(() => {
+    let active = true
+    void fetch('/api/chat')
+      .then(async (response) => {
+        if (!response.ok) throw new Error('AI status could not be checked.')
+        const result: unknown = await response.json()
+        if (typeof result !== 'object' || result === null || !('configured' in result) || typeof result.configured !== 'boolean') {
+          throw new Error('AI status response was invalid.')
+        }
+        if (active) setAiConnection(result.configured ? 'configured' : 'setup-required')
+      })
+      .catch(() => {
+        if (active) setAiConnection('unavailable')
+      })
+    return () => { active = false }
+  }, [])
   return <div className="standard-page settings-page"><PageHeading eyebrow="MAKE IT YOURS" title="Settings" subtitle="A few details about your space." /><section className="settings-list">
     <div className="settings-row"><span className="settings-row-icon"><Download size={18} /></span><div><strong>Install PULSE OS</strong><small>{isInstalled ? 'PULSE is installed on this device.' : 'Keep your daily workspace close at hand.'}</small></div>{isInstalled ? <span className="settings-status">INSTALLED</span> : <button className="button button-secondary install-button" onClick={() => canInstall ? onInstall() : setShowInstallHelp((current) => !current)}>{canInstall ? 'Install app' : 'How to install'}</button>}</div>
     {showInstallHelp && !canInstall && <div className="install-help" role="status"><strong>Add PULSE to your Home Screen</strong><p>On iPhone or iPad, open the browser Share menu and choose “Add to Home Screen.” On Android or desktop, open the browser menu and choose “Install app” or “Install PULSE OS.” Use the HTTPS site for installation.</p></div>}
-    <div className="settings-row"><span className="settings-row-icon"><span className="avatar">P</span></span><div><strong>Personal space</strong><small>Profile details are not connected yet.</small></div><span className="settings-status">LOCAL PREVIEW</span></div><div className="settings-row"><span className="settings-row-icon"><Leaf size={18} /></span><div><strong>Appearance</strong><small>Light, quiet, and ready for the day.</small></div><span className="settings-status">LIGHT</span></div><div className="settings-row"><span className="settings-row-icon"><Sparkles size={18} /></span><div><strong>AI planning</strong><small>Connect the planning service to work with Pulse.</small></div><span className="settings-status offline-status">NOT CONNECTED</span></div><div className="settings-row"><span className="settings-row-icon"><Settings size={18} /></span><div><strong>Data & privacy</strong><small>Prototype data is stored in this browser only.</small></div><span className="settings-status">ON THIS DEVICE</span></div></section><div className="settings-version">PULSE OS <span>·</span> UI PREVIEW</div></div>
+    <div className="settings-row profile-settings-row"><span className="settings-row-icon"><span className="avatar">{profile.name.trim().charAt(0).toUpperCase() || 'P'}</span></span><div><strong>{profile.name || 'Personal space'}</strong><small>{[profile.email, profile.timeZone].filter(Boolean).join(' · ') || 'Add your name and a few details.'}</small></div><button className="button button-secondary profile-edit-button" onClick={() => setShowProfileEditor(true)}>Edit profile</button></div>
+    <div className="settings-row"><span className="settings-row-icon"><Leaf size={18} /></span><div><strong>Appearance</strong><small>Light, quiet, and ready for the day.</small></div><span className="settings-status">LIGHT</span></div><div className="settings-row"><span className="settings-row-icon"><Sparkles size={18} /></span><div><strong>AI planning</strong><small>{aiConnection === 'configured' ? 'The server-side OpenAI key is configured.' : aiConnection === 'setup-required' ? 'Add OPENAI_API_KEY to Vercel environment settings.' : aiConnection === 'checking' ? 'Checking the server-side AI setup.' : 'The AI API route is unavailable in this environment.'}</small></div><span className={`settings-status ${aiConnection === 'configured' ? '' : 'offline-status'}`}>{aiConnection === 'configured' ? 'KEY CONFIGURED' : aiConnection === 'checking' ? 'CHECKING' : aiConnection === 'setup-required' ? 'SETUP REQUIRED' : 'UNAVAILABLE'}</span></div><div className="settings-row"><span className="settings-row-icon"><Settings size={18} /></span><div><strong>Data & privacy</strong><small>Profile and prototype data are stored in this browser only.</small></div><span className="settings-status">ON THIS DEVICE</span></div></section><div className="settings-version">PULSE OS <span>·</span> UI PREVIEW</div>
+    {showProfileEditor && <ProfileModal profile={profile} onClose={() => setShowProfileEditor(false)} onSave={(nextProfile) => { onSaveProfile(nextProfile); setShowProfileEditor(false) }} />}
+  </div>
 }
 
-function TaskModal({ projects, goals, initialRoutine, createdProjectId, createdGoalId, onCreateProject, onCreateGoal, onClose, onAdd }: { projects: Project[]; goals: Goal[]; initialRoutine: boolean; createdProjectId: string; createdGoalId: string; onCreateProject: () => void; onCreateGoal: (projectId?: string) => void; onClose: () => void; onAdd: (title: string, date: string, priority: Task['priority'], scheduledAt: string, projectId: string, goalId: string, isRoutine: boolean, recurrence: Recurrence) => void }) {
+function ProfileModal({ profile, onClose, onSave }: { profile: Profile; onClose: () => void; onSave: (profile: Profile) => void }) {
+  const [name, setName] = useState(profile.name)
+  const [email, setEmail] = useState(profile.email)
+  const [timeZone, setTimeZone] = useState(profile.timeZone)
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    onSave({ name: name.trim(), email: email.trim(), timeZone: timeZone.trim() })
+  }
+  return <Modal onClose={onClose}>
+    <form className="modal-content profile-modal-content" onSubmit={submit}>
+      <div className="modal-eyebrow">YOUR PERSONAL SPACE</div>
+      <div className="modal-title-row"><h2>Edit profile</h2><button type="button" className="icon-button" aria-label="Close" onClick={onClose}><X size={18} /></button></div>
+      <label className="form-field"><span>Name</span><input autoFocus autoComplete="name" maxLength={80} required value={name} onChange={(event) => setName(event.target.value)} placeholder="How should Pulse address you?" /></label>
+      <label className="form-field"><span>Email <small className="field-hint">Optional</small></span><input type="email" autoComplete="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></label>
+      <label className="form-field"><span>Time zone</span><input maxLength={80} value={timeZone} onChange={(event) => setTimeZone(event.target.value)} placeholder="e.g. Asia/Kolkata" /></label>
+      <p className="profile-local-note">These details are saved only in this browser and are not sent to Pulse AI.</p>
+      <div className="modal-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancel</button><button type="submit" className="button button-primary">Save profile</button></div>
+    </form>
+  </Modal>
+}
+
+function TaskModal({ projects, goals, initialRoutine, initialProjectId, initialGoalId, createdProjectId, createdGoalId, onCreateProject, onCreateGoal, onClose, onAdd }: { projects: Project[]; goals: Goal[]; initialRoutine: boolean; initialProjectId: string; initialGoalId: string; createdProjectId: string; createdGoalId: string; onCreateProject: () => void; onCreateGoal: (projectId?: string) => void; onClose: () => void; onAdd: (title: string, date: string, priority: Task['priority'], scheduledAt: string, projectId: string, goalId: string, isRoutine: boolean, recurrence: Recurrence) => void }) {
   const [title, setTitle] = useState('')
   const [date, setDate] = useState(todayKey())
   const [priority, setPriority] = useState<Task['priority']>('medium')
   const [scheduled, setScheduled] = useState(false)
   const [time, setTime] = useState('09:00')
-  const [projectId, setProjectId] = useState('')
-  const [goalId, setGoalId] = useState('')
+  const [projectId, setProjectId] = useState(initialProjectId)
+  const [goalId, setGoalId] = useState(initialGoalId)
   const [isRoutine, setIsRoutine] = useState(initialRoutine)
   const [recurrence, setRecurrence] = useState<Recurrence>('daily')
   useEffect(() => { if (createdProjectId) setProjectId(createdProjectId) }, [createdProjectId])
@@ -557,35 +769,93 @@ function GoalModal({ projects, initialProjectId, onClose, onSave }: { projects: 
   return <Modal onClose={onClose}><form className="modal-content" onSubmit={(event) => { event.preventDefault(); if (name.trim()) onSave(name.trim(), projectId) }}><div className="modal-eyebrow">GIVE AN INTENTION A PLACE</div><div className="modal-title-row"><h2>Create a goal</h2><button type="button" className="icon-button" aria-label="Close" onClick={onClose}><X size={18} /></button></div><label className="form-field"><span>Goal name</span><input autoFocus maxLength={80} value={name} onChange={(event) => setName(event.target.value)} placeholder="What are you moving towards?" /></label><label className="form-field"><span>Project</span><select value={projectId} onChange={(event) => setProjectId(event.target.value)}><option value="">Independent goal</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><div className="modal-footer"><button type="button" className="button button-ghost" onClick={onClose}>Cancel</button><button className="button button-primary" disabled={!name.trim()}><Plus size={15} /> Create goal</button></div></form></Modal>
 }
 
-type ChatMessage = { id: string; role: 'user' | 'notice'; text: string }
+type ChatMessage = { id: string; role: 'user' | 'assistant' | 'error'; text: string }
+type ApiChatMessage = { role: 'user' | 'assistant'; content: string }
 
-function AskModal({ onClose }: { onClose: () => void }) {
+function AskModal({ onClose, profileInitial }: { onClose: () => void; profileInitial: string }) {
   const [draft, setDraft] = useState('')
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [isSending, setIsSending] = useState(false)
+  const [aiConnection, setAiConnection] = useState<'checking' | 'configured' | 'connected' | 'setup-required' | 'unavailable' | 'sending'>('checking')
   const chatEndRef = useRef<HTMLDivElement>(null)
   useEffect(() => { chatEndRef.current?.scrollIntoView({ block: 'end' }) }, [messages])
+  useEffect(() => {
+    let active = true
+    void fetch('/api/chat')
+      .then(async (response) => {
+        if (!response.ok) throw new Error('AI status could not be checked.')
+        const result: unknown = await response.json()
+        if (typeof result !== 'object' || result === null || !('configured' in result) || typeof result.configured !== 'boolean') {
+          throw new Error('AI status response was invalid.')
+        }
+        if (active) setAiConnection(result.configured ? 'configured' : 'setup-required')
+      })
+      .catch(() => {
+        if (active) setAiConnection('unavailable')
+      })
+    return () => { active = false }
+  }, [])
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
   }, [onClose])
-  const sendMessage = (event: FormEvent) => {
+  const sendMessage = async (event: FormEvent) => {
     event.preventDefault()
+    if (isSending) return
     const text = draft.trim()
     if (!text) return
-    setMessages((current) => [...current,
-      { id: crypto.randomUUID(), role: 'user', text },
-      { id: crypto.randomUUID(), role: 'notice', text: 'Pulse AI is not connected in this preview. This message was not sent.' },
-    ])
+    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: 'user', text }
+    const history: ApiChatMessage[] = [...messages, userMessage]
+      .filter((message): message is ChatMessage & { role: 'user' | 'assistant' } => message.role === 'user' || message.role === 'assistant')
+      .slice(-12)
+      .map(({ role, text: content }) => ({ role, content }))
+    setMessages((current) => [...current, userMessage])
     setDraft('')
+    setIsSending(true)
+    setAiConnection('sending')
+    try {
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: history }),
+      })
+      let result: unknown
+      try {
+        result = await response.json()
+      } catch {
+        throw new Error('Pulse AI returned an unreadable response. Check that the Vercel API route is deployed.')
+      }
+      if (typeof result !== 'object' || result === null) throw new Error('Pulse AI returned an unreadable response.')
+      const payload = result as Record<string, unknown>
+      if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Pulse AI could not complete the request.')
+      const reply = payload.reply
+      if (typeof reply !== 'string' || !reply.trim()) throw new Error('Pulse AI did not return a reply.')
+      setMessages((current) => [...current, { id: crypto.randomUUID(), role: 'assistant', text: reply.trim() }])
+      setAiConnection('connected')
+    } catch (error) {
+      setMessages((current) => [...current, {
+        id: crypto.randomUUID(),
+        role: 'error',
+        text: error instanceof Error ? error.message : 'Pulse AI could not complete the request. Please try again.',
+      }])
+      setAiConnection('unavailable')
+    } finally {
+      setIsSending(false)
+    }
   }
   const startPrompt = (text: string) => setDraft(text)
+  const statusLabel = aiConnection === 'connected' ? 'AI service connected' : aiConnection === 'configured' ? 'Server key configured' : aiConnection === 'sending' ? 'Pulse is thinking…' : aiConnection === 'checking' ? 'Checking AI service' : aiConnection === 'setup-required' ? 'Server key required' : 'AI service unavailable'
   return <div className="ask-chat-shell" role="dialog" aria-modal="true" aria-label="Ask Pulse chat">
-    <header className="chat-header"><div className="chat-header-left"><span className="ask-orbit large-orbit"><Sparkles size={19} /></span><div className="chat-title"><strong>Ask Pulse</strong><span><i />AI service unavailable</span></div></div><div className="chat-header-actions"><button className="chat-new-button" onClick={() => { setMessages([]); setDraft('') }}><Plus size={15} /><span>New chat</span></button><button className="icon-button" aria-label="Close chat" onClick={onClose}><X size={20} /></button></div></header>
+    <header className="chat-header"><div className="chat-header-left"><span className="ask-orbit large-orbit"><Sparkles size={19} /></span><div className="chat-title"><strong>Ask Pulse</strong><span><i />{statusLabel}</span></div></div><div className="chat-header-actions"><button className="chat-new-button" disabled={isSending} onClick={() => { setMessages([]); setDraft('') }}><Plus size={15} /><span>New chat</span></button><button className="icon-button" aria-label="Close chat" onClick={onClose}><X size={20} /></button></div></header>
     <main className={`chat-scroll ${messages.length === 0 ? 'chat-scroll-empty' : ''}`}>
-      {messages.length === 0 ? <div className="chat-welcome"><span className="chat-welcome-mark"><Sparkles size={21} /></span><div className="eyebrow">A THOUGHT, A QUESTION, A PLACE TO BEGIN</div><h1>What are we<br />working towards?</h1><p>Start with whatever’s on your mind. We can shape the next step together.</p><div className="chat-starters"><button onClick={() => startPrompt('Help me turn an intention into a clear first step.')}>Find a first step <ArrowRight size={14} /></button><button onClick={() => startPrompt('Help me think through a project I want to start.')}>Think through a project <ArrowRight size={14} /></button><button onClick={() => startPrompt('Help me make a realistic plan for today.')}>Plan my day <ArrowRight size={14} /></button></div></div> : <div className="chat-thread">{messages.map((message) => message.role === 'user' ? <div className="chat-message chat-user-message" key={message.id}><div className="chat-user-bubble">{message.text}</div><span className="chat-user-avatar">P</span></div> : <div className="chat-offline-notice" key={message.id} role="status"><Sparkles size={15} /><span>{message.text}</span></div>)}<div ref={chatEndRef} /></div>}
+      {messages.length === 0 ? <div className="chat-welcome"><span className="chat-welcome-mark"><Sparkles size={21} /></span><div className="eyebrow">A THOUGHT, A QUESTION, A PLACE TO BEGIN</div><h1>What are we<br />working towards?</h1><p>Start with whatever’s on your mind. We can shape the next step together.</p><div className="chat-starters"><button onClick={() => startPrompt('Help me turn an intention into a clear first step.')}>Find a first step <ArrowRight size={14} /></button><button onClick={() => startPrompt('Help me think through a project I want to start.')}>Think through a project <ArrowRight size={14} /></button><button onClick={() => startPrompt('Help me make a realistic plan for today.')}>Plan my day <ArrowRight size={14} /></button></div></div> : <div className="chat-thread">{messages.map((message) => {
+        if (message.role === 'user') return <div className="chat-message chat-user-message" key={message.id}><div className="chat-user-bubble">{message.text}</div><span className="chat-user-avatar">{profileInitial}</span></div>
+        if (message.role === 'assistant') return <div className="chat-assistant-message" key={message.id}>{message.text}</div>
+        return <div className="chat-offline-notice" key={message.id} role="status"><Sparkles size={15} /><span>{message.text}</span></div>
+      })}{isSending && <div className="chat-thinking" role="status"><Sparkles size={14} /> Pulse is thinking…</div>}<div ref={chatEndRef} /></div>}
     </main>
-    <form className="chat-composer-area" onSubmit={sendMessage}><div className="chat-composer-wrap"><textarea aria-label="Message Pulse" autoFocus rows={1} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} placeholder="Message Pulse…" /><button className="chat-send-button" type="submit" aria-label="Send message" disabled={!draft.trim()}><ArrowUp size={18} /></button></div><div className="chat-composer-status"><span><i />Your conversation stays in this window and is not sent.</span><span>AI service unavailable</span></div></form>
+    <form className="chat-composer-area" onSubmit={sendMessage}><div className="chat-composer-wrap"><textarea aria-label="Message Pulse" autoFocus rows={1} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} placeholder="Message Pulse…" /><button className="chat-send-button" type="submit" aria-label={isSending ? 'Pulse is responding' : 'Send message'} disabled={!draft.trim() || isSending}><ArrowUp size={18} /></button></div><div className="chat-composer-status"><span><i />Messages are sent to OpenAI to generate replies.</span><span>{statusLabel}</span></div></form>
   </div>
 }
 
