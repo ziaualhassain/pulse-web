@@ -37,10 +37,14 @@ Project (optional)
 - Areas are excluded from the MVP. Existing `pulse.areas` browser data is left untouched but hidden.
 - The 360 original daily notes in `src/data/daily-quotes.json` rotate by the user's local date; daily reflections remain date-keyed journal entries in browser storage.
 
+## Deep work timer
+
+Use the floating clock on any main page to start a focus countdown with a preset or a custom duration from 1 to 480 minutes. A session can optionally be linked to a task or routine; finishing it does not mark the task complete. Pause, resume, or stop the timer from the same panel. The running deadline or paused time is saved on this browser, so the session and its completion state can be restored after reopening. This is an in-app timer: it does not send push notifications or sound an alert while Pulse is closed.
+
 ## Preview boundaries
 
 Tasks, projects, goals, reflections, profile details, and chat history are stored in browser `localStorage` and are not synced across devices. Clearing browser data removes them. Ask Pulse saves conversations automatically; use the chat history menu to reopen, start, or delete a chat. Ask Pulse sends recent conversation messages to the server-side Vercel function and OpenAI. Sharing a limited snapshot of project names/deadlines, goal names/relationships, and task titles, dates, status and relationships is optional and must be enabled within the chat; profile details and reflections are not included. Switching chats or reopening Ask Pulse turns sharing off. Generated plans are proposals: users must review and confirm the project, goals and scheduled tasks before creation. Tasks appear in Pulse's calendar, not an external calendar.
 
-The browser data keys used by the MVP are `pulse.tasks`, `pulse.projects`, `pulse.goals`, `pulse.reflections`, `pulse.profile`, and `pulse.chats`. Existing flat project and goal preview data under `pulse.collections` is read as a migration fallback; migrated goals start independent until assigned to a project. The `pulse.areas` key is not read or modified by the MVP.
+The browser data keys used by the MVP are `pulse.tasks`, `pulse.projects`, `pulse.goals`, `pulse.reflections`, `pulse.profile`, `pulse.chats`, and `pulse.deepWorkTimer`. Existing flat project and goal preview data under `pulse.collections` is read as a migration fallback; migrated goals start independent until assigned to a project. The `pulse.areas` key is not read or modified by the MVP.
 
 The app has no user authentication or shared database. The API's in-memory request limit is per serverless instance and is not a robust abuse or cost control; add authentication and shared rate limiting before broad deployment. Browser storage is not a durable backup.

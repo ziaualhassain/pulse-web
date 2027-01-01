@@ -5,6 +5,7 @@ import {
   Download, ListTodo, Menu, MoreHorizontal, Plus, Search, Settings, Sparkles, Target, Trash2, X,
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
+import DeepWorkTimer from './DeepWorkTimer'
 import { parseSuggestedPlan, validPlanDate, type SuggestedPlan } from './chat-plan'
 import dailyQuotesByTheme from './data/daily-quotes.json'
 
@@ -390,6 +391,7 @@ function App() {
         {mobileNavItems.map(({ id, label, icon: Icon }) => <button key={id} className={page === id ? 'active' : ''} onClick={() => navigate(id)} aria-current={page === id ? 'page' : undefined}><Icon size={20} strokeWidth={1.8} /><span>{label}</span></button>)}
       </nav>
 
+      <DeepWorkTimer tasks={tasks} />
       {showTaskModal && <TaskModal projects={projects} goals={goals} initialRoutine={newTaskIsRoutine} initialProjectId={taskCreationProjectId} initialGoalId={taskCreationGoalId} createdProjectId={createdProjectId} createdGoalId={createdGoalId} onCreateProject={() => setCreationKind('Projects')} onCreateGoal={openGoalModal} onClose={() => setShowTaskModal(false)} onAdd={addTask} />}
       {creationKind === 'Projects' && <ProjectModal onClose={() => setCreationKind(null)} onSave={(name, deadline) => addPlanItem('Projects', name, '', '', deadline)} />}
       {creationKind === 'Goals' && <GoalModal projects={projects} initialProjectId={goalCreationProjectId} onClose={() => setCreationKind(null)} onSave={(name, projectId) => addPlanItem('Goals', name, projectId)} />}
