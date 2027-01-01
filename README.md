@@ -17,6 +17,19 @@ To test Ask Pulse locally, set `OPENAI_API_KEY` in the Vercel project's Developm
 
 Deploy over HTTPS (or use localhost for development). The app includes a web manifest, 192px/512px icons, and an offline app-shell service worker. On supported browsers, use **Settings → Install PULSE OS**. On iPhone/iPad, use the browser Share menu and choose **Add to Home Screen**. The first page visit must finish loading while online before offline startup is available.
 
+## Build an Android APK
+
+The Capacitor Android project lives in this repo. Use Node.js 20+, JDK 21, and Android SDK Platform 35 with Build Tools 35.0.0. Install the SDK with Android Studio or `sdkmanager`, accept the SDK licenses, and set `ANDROID_HOME` to its location (typically `~/Library/Android/sdk` on macOS).
+
+```sh
+npm ci
+npm run android:apk
+```
+
+The debug APK is written to [`android/app/build/outputs/apk/debug/app-debug.apk`](./android/app/build/outputs/apk/debug/app-debug.apk). Transfer it to an Android phone and open it to install, or run `adb install -r android/app/build/outputs/apk/debug/app-debug.apk` with USB debugging enabled. The debug build is for testing, not Play Store distribution.
+
+The Android preview bundles the planner and timer. It uses separate on-device storage, does not support push notifications, and does not connect to the web-only Ask Pulse API. The Vercel web build still uses `npm run build`.
+
 ## Planning hierarchy
 
 ```text

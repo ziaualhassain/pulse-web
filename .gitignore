@@ -4,3 +4,5 @@ dist/
 *.tsbuildinfo
 .env*
 !.env.example
+*.jks
+*.keystore

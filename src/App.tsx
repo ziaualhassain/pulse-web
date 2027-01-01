@@ -5,6 +5,7 @@ import {
   Download, ListTodo, Menu, MoreHorizontal, Plus, Search, Settings, Sparkles, Target, Trash2, X,
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
+import { Capacitor } from '@capacitor/core'
 import DeepWorkTimer from './DeepWorkTimer'
 import { parseSuggestedPlan, validPlanDate, type SuggestedPlan } from './chat-plan'
 import dailyQuotesByTheme from './data/daily-quotes.json'
@@ -41,6 +42,9 @@ type InstallPromptEvent = Event & {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>
 }
 type DeleteConfirmation = { title: string; message: string; onConfirm: () => void }
+
+const isNativeApp = Capacitor.isNativePlatform()
+const nativeAiMessage = 'Ask Pulse is available on the web. This Android preview is not connected to the AI server.'
 
 const navItems: { id: Page; label: string; icon: typeof Compass }[] = [
   { id: 'today', label: 'Today', icon: CheckCircle2 },
@@ -147,7 +151,7 @@ function App() {
   const [createdGoalId, setCreatedGoalId] = useState('')
   const [showAsk, setShowAsk] = useState(() => ['/plan/ask-pulse', '/plan/ai'].includes(window.location.pathname))
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null)
-  const [appInstalled, setAppInstalled] = useState(() => window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true)
+  const [appInstalled, setAppInstalled] = useState(() => isNativeApp || window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [taskSearch, setTaskSearch] = useState('')
   const [selectedDate, setSelectedDate] = useState(todayKey())
@@ -406,7 +410,9 @@ function App() {
       {creationKind === 'Projects' && <ProjectModal onClose={() => setCreationKind(null)} onSave={(name, deadline) => addPlanItem('Projects', name, '', '', deadline)} />}
       {creationKind === 'Goals' && <GoalModal projects={projects} initialProjectId={goalCreationProjectId} onClose={() => setCreationKind(null)} onSave={(name, projectId) => addPlanItem('Goals', name, projectId)} />}
       {deleteConfirmation && <Modal onClose={() => setDeleteConfirmation(null)}><section className="delete-confirm-content"><div className="modal-eyebrow">TAKE A MOMENT</div><h2>{deleteConfirmation.title}</h2><p>{deleteConfirmation.message}</p><div className="delete-confirm-actions"><button type="button" autoFocus className="button button-primary" onClick={() => setDeleteConfirmation(null)}>No, keep it</button><button type="button" className="button button-secondary delete-confirm-button" onClick={() => { deleteConfirmation.onConfirm(); setDeleteConfirmation(null) }}>Yes, delete</button></div></section></Modal>}
-      {showAsk && <AskModal onClose={() => setShowAsk(false)} profileInitial={profileInitial} projects={projects} goals={goals} tasks={tasks} onApplyPlan={applySuggestedPlan} />}
+      {showAsk && (isNativeApp
+        ? <Modal onClose={() => setShowAsk(false)}><section className="delete-confirm-content"><h2>Ask Pulse</h2><p>{nativeAiMessage}</p><div className="delete-confirm-actions"><button type="button" className="button button-primary" autoFocus onClick={() => setShowAsk(false)}>Close</button></div></section></Modal>
+        : <AskModal onClose={() => setShowAsk(false)} profileInitial={profileInitial} projects={projects} goals={goals} tasks={tasks} onApplyPlan={applySuggestedPlan} />)}
     </div>
   )
 }
@@ -713,8 +719,9 @@ function InsightsPage({ tasks, reflections }: { tasks: Task[]; reflections: Reco
 function SettingsPage({ canInstall, isInstalled, onInstall, profile, onSaveProfile }: { canInstall: boolean; isInstalled: boolean; onInstall: () => void; profile: Profile; onSaveProfile: (profile: Profile) => void }) {
   const [showInstallHelp, setShowInstallHelp] = useState(false)
   const [showProfileEditor, setShowProfileEditor] = useState(false)
-  const [aiConnection, setAiConnection] = useState<'checking' | 'configured' | 'setup-required' | 'unavailable'>('checking')
+  const [aiConnection, setAiConnection] = useState<'checking' | 'configured' | 'setup-required' | 'unavailable'>(isNativeApp ? 'unavailable' : 'checking')
   useEffect(() => {
+    if (isNativeApp) return
     let active = true
     void fetch('/api/chat')
       .then(async (response) => {
@@ -734,7 +741,7 @@ function SettingsPage({ canInstall, isInstalled, onInstall, profile, onSaveProfi
     <div className="settings-row"><span className="settings-row-icon"><Download size={18} /></span><div><strong>Install PULSE OS</strong><small>{isInstalled ? 'PULSE is installed on this device.' : 'Keep your daily workspace close at hand.'}</small></div>{isInstalled ? <span className="settings-status">INSTALLED</span> : <button className="button button-secondary install-button" onClick={() => canInstall ? onInstall() : setShowInstallHelp((current) => !current)}>{canInstall ? 'Install app' : 'How to install'}</button>}</div>
     {showInstallHelp && !canInstall && <div className="install-help" role="status"><strong>Add PULSE to your Home Screen</strong><p>On iPhone or iPad, open the browser Share menu and choose “Add to Home Screen.” On Android or desktop, open the browser menu and choose “Install app” or “Install PULSE OS.” Use the HTTPS site for installation.</p></div>}
     <div className="settings-row profile-settings-row"><span className="settings-row-icon"><span className="avatar">{profile.name.trim().charAt(0).toUpperCase() || 'P'}</span></span><div><strong>{profile.name || 'Personal space'}</strong><small>{[profile.email, profile.timeZone].filter(Boolean).join(' · ') || 'Add your name and a few details.'}</small></div><button className="button button-secondary profile-edit-button" onClick={() => setShowProfileEditor(true)}>Edit profile</button></div>
-    <div className="settings-row"><span className="settings-row-icon"><Leaf size={18} /></span><div><strong>Appearance</strong><small>Light, quiet, and ready for the day.</small></div><span className="settings-status">LIGHT</span></div><div className="settings-row"><span className="settings-row-icon"><Sparkles size={18} /></span><div><strong>AI planning</strong><small>{aiConnection === 'configured' ? 'The server-side OpenAI key is configured.' : aiConnection === 'setup-required' ? 'Add OPENAI_API_KEY to Vercel environment settings.' : aiConnection === 'checking' ? 'Checking the server-side AI setup.' : 'The AI API route is unavailable in this environment.'}</small></div><span className={`settings-status ${aiConnection === 'configured' ? '' : 'offline-status'}`}>{aiConnection === 'configured' ? 'KEY CONFIGURED' : aiConnection === 'checking' ? 'CHECKING' : aiConnection === 'setup-required' ? 'SETUP REQUIRED' : 'UNAVAILABLE'}</span></div><div className="settings-row"><span className="settings-row-icon"><Settings size={18} /></span><div><strong>Data & privacy</strong><small>Profile and prototype data are stored in this browser only.</small></div><span className="settings-status">ON THIS DEVICE</span></div></section><div className="settings-version">PULSE OS <span>·</span> UI PREVIEW</div>
+    <div className="settings-row"><span className="settings-row-icon"><Leaf size={18} /></span><div><strong>Appearance</strong><small>Light, quiet, and ready for the day.</small></div><span className="settings-status">LIGHT</span></div><div className="settings-row"><span className="settings-row-icon"><Sparkles size={18} /></span><div><strong>AI planning</strong><small>{isNativeApp ? nativeAiMessage : aiConnection === 'configured' ? 'The server-side OpenAI key is configured.' : aiConnection === 'setup-required' ? 'Add OPENAI_API_KEY to Vercel environment settings.' : aiConnection === 'checking' ? 'Checking the server-side AI setup.' : 'The AI API route is unavailable in this environment.'}</small></div><span className={`settings-status ${aiConnection === 'configured' ? '' : 'offline-status'}`}>{aiConnection === 'configured' ? 'KEY CONFIGURED' : aiConnection === 'checking' ? 'CHECKING' : aiConnection === 'setup-required' ? 'SETUP REQUIRED' : 'UNAVAILABLE'}</span></div><div className="settings-row"><span className="settings-row-icon"><Settings size={18} /></span><div><strong>Data & privacy</strong><small>{isNativeApp ? 'Profile and planning data are stored in this app on your device.' : 'Profile and prototype data are stored in this browser only.'}</small></div><span className="settings-status">ON THIS DEVICE</span></div></section><div className="settings-version">PULSE OS <span>·</span> UI PREVIEW</div>
     {showProfileEditor && <ProfileModal profile={profile} onClose={() => setShowProfileEditor(false)} onSave={(nextProfile) => { onSaveProfile(nextProfile); setShowProfileEditor(false) }} />}
   </div>
 }
