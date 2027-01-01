@@ -24,10 +24,11 @@ type Task = {
   goalId?: string
   isRoutine?: boolean
   recurrence?: Recurrence
+  repeatDays?: number[]
   completedDates?: string[]
   endDate?: string
 }
-type Recurrence = 'daily' | 'weekly' | 'monthly'
+type Recurrence = 'daily' | 'weekly' | 'monthly' | 'weekdays'
 type TaskOccurrence = Task & { occurrenceDate: string }
 type CollectionKind = 'Goals' | 'Projects'
 type PlanItem = { id: string; name: string; createdAt: string }
@@ -82,6 +83,12 @@ const readTasks = () => readStorage<Task[]>('pulse.tasks', []).map((task) => tas
 } : task)
 const projectStart = (project: Project) => project.startDate ?? project.createdAt
 const projectEnd = (project: Project) => project.endDate ?? project.deadline
+const weekdays = [
+  { day: 1, short: 'Mon', name: 'Monday' }, { day: 2, short: 'Tue', name: 'Tuesday' },
+  { day: 3, short: 'Wed', name: 'Wednesday' }, { day: 4, short: 'Thu', name: 'Thursday' },
+  { day: 5, short: 'Fri', name: 'Friday' }, { day: 6, short: 'Sat', name: 'Saturday' },
+  { day: 0, short: 'Sun', name: 'Sunday' },
+]
 const taskOccursOn = (task: Task, date: string, projects: Project[], goals: Goal[]) => {
   if (!task.isRoutine) return task.date === date
   const goal = goals.find((item) => item.id === task.goalId)
@@ -94,6 +101,7 @@ const taskOccursOn = (task: Task, date: string, projects: Project[], goals: Goal
   const occurrence = parseDate(date)
   if ((task.recurrence ?? 'daily') === 'daily') return true
   if (task.recurrence === 'weekly') return start.getDay() === occurrence.getDay()
+  if (task.recurrence === 'weekdays') return task.repeatDays?.includes(occurrence.getDay()) ?? false
   const lastDay = new Date(occurrence.getFullYear(), occurrence.getMonth() + 1, 0).getDate()
   return occurrence.getDate() === Math.min(start.getDate(), lastDay)
 }
@@ -243,11 +251,13 @@ function App() {
     setGoalCreationProjectId(projectId)
     setCreationKind('Goals')
   }
-  const addTask = (title: string, date: string, priority: Task['priority'], scheduledAt: string, projectId: string, goalId: string, isRoutine: boolean, recurrence: Recurrence) => {
+  const addTask = (title: string, date: string, priority: Task['priority'], scheduledAt: string, projectId: string, goalId: string, isRoutine: boolean, recurrence: Recurrence, endDate: string, repeatDays: number[]) => {
     setTasks((current) => [...current, {
       id: crypto.randomUUID(), title, date, priority, scheduledAt,
       completed: false, createdAt: todayKey(), completedAt: '', projectId, goalId, isRoutine,
       recurrence: isRoutine ? recurrence : undefined,
+      endDate: isRoutine && endDate ? endDate : undefined,
+      repeatDays: isRoutine && recurrence === 'weekdays' ? repeatDays : undefined,
       completedDates: isRoutine ? [] : undefined,
     }])
     setShowTaskModal(false)
@@ -598,7 +608,7 @@ function ProjectDetailPage({ project, goals, tasks, projects, allGoals, onBack, 
     </section>
     <section className="project-detail-section">
       <div className="project-detail-section-heading"><div><span className="section-kicker">WORK IN PROGRESS</span><h2>Tasks & routines</h2></div><div className="project-detail-actions"><button className="button button-secondary" onClick={() => onAddTask(false)}><Plus size={14} /> Add task</button><button className="button button-secondary" onClick={() => onAddTask(true)}><Plus size={14} /> Add routine</button></div></div>
-      {tasks.length ? <div className="project-detail-task-list">{tasks.map((task) => <ProjectTaskCard key={task.id} task={taskForToday(task)} goalName={goals.find((goal) => goal.id === task.goalId)?.name} canToggle={!task.isRoutine || taskOccursOn(task, todayKey(), projects, allGoals)} onToggle={() => onToggleTask(task.id, todayKey())} onDelete={() => onDeleteTask(task.id)} displayDate={displayDate} />)}</div> : <EmptyCollection icon={<ListTodo size={22} />} title="No tasks in this project yet." text="Add a task or routine to get started." />}
+      {tasks.length ? <div className="project-detail-task-list">{tasks.map((task) => <ProjectTaskCard key={task.id} task={{ ...taskForToday(task), date: task.date }} goalName={goals.find((goal) => goal.id === task.goalId)?.name} canToggle={!task.isRoutine || taskOccursOn(task, todayKey(), projects, allGoals)} onToggle={() => onToggleTask(task.id, todayKey())} onDelete={() => onDeleteTask(task.id)} displayDate={displayDate} />)}</div> : <EmptyCollection icon={<ListTodo size={22} />} title="No tasks in this project yet." text="Add a task or routine to get started." />}
     </section>
   </div>
 }
@@ -612,7 +622,7 @@ function ProjectTaskCard({ task, goalName, canToggle, onToggle, onDelete, displa
     : null
   return <article className={`project-detail-task ${task.completed ? 'task-completed' : ''}`}>
     <button className="task-check" disabled={!canToggle} aria-label={task.completed ? `Mark ${task.title} incomplete` : `Complete ${task.title}`} onClick={onToggle}>{task.completed ? <CheckCircle2 size={20} /> : <Circle size={20} />}</button>
-    <div className="project-detail-task-copy"><strong>{task.title}</strong><div className="project-detail-task-meta"><span className={`priority-dot priority-${task.priority}`} />{task.priority} priority{goalName && <><span className="meta-divider">·</span>{goalName}</>}</div><div className="project-detail-task-dates">{task.createdAt && <span>Added {displayDate(task.createdAt)}</span>}{task.isRoutine ? <><span>Starts {displayDate(task.date)}</span>{task.endDate && <span>Ends {displayDate(task.endDate)}</span>}{routineDuration && <span>{routineDuration} days</span>}<span>Repeats {(task.recurrence ?? 'daily').charAt(0).toUpperCase() + (task.recurrence ?? 'daily').slice(1)}</span>{task.scheduledAt && <span>{task.scheduledAt}</span>}</> : <><span>Due {displayDate(task.date)}</span>{task.scheduledAt && <span>{task.scheduledAt}</span>}</>}<span>{completionLabel}</span></div></div>
+    <div className="project-detail-task-copy"><strong>{task.title}</strong><div className="project-detail-task-meta"><span className={`priority-dot priority-${task.priority}`} />{task.priority} priority{goalName && <><span className="meta-divider">·</span>{goalName}</>}</div><div className="project-detail-task-dates">{task.createdAt && <span>Added {displayDate(task.createdAt)}</span>}{task.isRoutine ? <><span>Starts {displayDate(task.date)}</span>{task.endDate && <span>Ends {displayDate(task.endDate)}</span>}{routineDuration && <span>{routineDuration} days</span>}<span>Repeats {task.recurrence === 'weekdays' ? weekdays.filter(({ day }) => task.repeatDays?.includes(day)).map(({ short }) => short).join(', ') : (task.recurrence ?? 'daily')}</span>{task.scheduledAt && <span>{task.scheduledAt}</span>}</> : <><span>Due {displayDate(task.date)}</span>{task.scheduledAt && <span>{task.scheduledAt}</span>}</>}<span>{completionLabel}</span></div></div>
     <button className="icon-button task-delete-button" aria-label={`Delete task ${task.title}`} onClick={onDelete}><Trash2 size={15} /></button>
   </article>
 }
@@ -750,7 +760,7 @@ function ProfileModal({ profile, onClose, onSave }: { profile: Profile; onClose:
   </Modal>
 }
 
-function TaskModal({ projects, goals, initialRoutine, initialProjectId, initialGoalId, createdProjectId, createdGoalId, onCreateProject, onCreateGoal, onClose, onAdd }: { projects: Project[]; goals: Goal[]; initialRoutine: boolean; initialProjectId: string; initialGoalId: string; createdProjectId: string; createdGoalId: string; onCreateProject: () => void; onCreateGoal: (projectId?: string) => void; onClose: () => void; onAdd: (title: string, date: string, priority: Task['priority'], scheduledAt: string, projectId: string, goalId: string, isRoutine: boolean, recurrence: Recurrence) => void }) {
+function TaskModal({ projects, goals, initialRoutine, initialProjectId, initialGoalId, createdProjectId, createdGoalId, onCreateProject, onCreateGoal, onClose, onAdd }: { projects: Project[]; goals: Goal[]; initialRoutine: boolean; initialProjectId: string; initialGoalId: string; createdProjectId: string; createdGoalId: string; onCreateProject: () => void; onCreateGoal: (projectId?: string) => void; onClose: () => void; onAdd: (title: string, date: string, priority: Task['priority'], scheduledAt: string, projectId: string, goalId: string, isRoutine: boolean, recurrence: Recurrence, endDate: string, repeatDays: number[]) => void }) {
   const [title, setTitle] = useState('')
   const [date, setDate] = useState(todayKey())
   const [priority, setPriority] = useState<Task['priority']>('medium')
@@ -760,24 +770,34 @@ function TaskModal({ projects, goals, initialRoutine, initialProjectId, initialG
   const [goalId, setGoalId] = useState(initialGoalId)
   const [isRoutine, setIsRoutine] = useState(initialRoutine)
   const [recurrence, setRecurrence] = useState<Recurrence>('daily')
+  const [endDate, setEndDate] = useState('')
+  const [repeatDays, setRepeatDays] = useState<number[]>([])
   useEffect(() => { if (createdProjectId) setProjectId(createdProjectId) }, [createdProjectId])
   useEffect(() => { if (createdGoalId) setGoalId(createdGoalId) }, [createdGoalId])
   const selectedGoal = goals.find((goal) => goal.id === goalId)
   const selectedProjectId = selectedGoal?.projectId || projectId
   const selectedProject = projects.find((project) => project.id === selectedProjectId)
+  const deadline = selectedProject && projectEnd(selectedProject)
   const availableGoals = goals.filter((goal) => !selectedProjectId || goal.projectId === selectedProjectId)
-  useEffect(() => { if (selectedProject?.deadline && date > selectedProject.deadline) setDate(selectedProject.deadline) }, [date, selectedProject])
-  const submit = (event: FormEvent) => { event.preventDefault(); if (title.trim()) onAdd(title.trim(), selectedProject?.deadline && date > selectedProject.deadline ? selectedProject.deadline : date, priority, scheduled ? new Date(`2000-01-01T${time}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '', selectedProjectId, goalId, isRoutine, recurrence) }
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (!title.trim() || !date || (deadline && date > deadline) || (isRoutine && endDate && (endDate < date || Boolean(deadline && endDate > deadline))) || (isRoutine && recurrence === 'weekdays' && repeatDays.length === 0)) return
+    onAdd(title.trim(), date, priority, scheduled ? new Date(`2000-01-01T${time}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '', selectedProjectId, goalId, isRoutine, recurrence, endDate, repeatDays)
+  }
   return <Modal onClose={onClose}>
     <form className="modal-content" onSubmit={submit}><div className="modal-eyebrow">{isRoutine ? 'A REPEATABLE NEXT STEP' : 'A SMALL NEXT STEP'}</div><div className="modal-title-row"><h2>{isRoutine ? 'Add a routine' : 'Add a task'}</h2><button type="button" className="icon-button" aria-label="Close" onClick={onClose}><X size={18} /></button></div>
       <label className="form-field"><span>What needs doing?</span><input autoFocus maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Give it a clear name" /></label>
-      <div className="form-columns"><label className="form-field"><span>{isRoutine ? 'Starts on' : 'Due date'}{selectedProject?.deadline && <small className="field-hint">Project deadline: {formatDate(parseDate(selectedProject.deadline), { month: 'short', day: 'numeric', year: 'numeric' })}</small>}</span><input type="date" max={selectedProject?.deadline} value={date} onChange={(event) => setDate(event.target.value)} /></label><label className="form-field"><span>Priority</span><select value={priority} onChange={(event) => setPriority(event.target.value as Task['priority'])}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div>
+      <div className="form-columns"><label className="form-field"><span>{isRoutine ? 'Starts on' : 'Due date'}{deadline && <small className="field-hint">Project deadline: {formatDate(parseDate(deadline), { month: 'short', day: 'numeric', year: 'numeric' })}</small>}</span><input type="date" required max={deadline} value={date} onChange={(event) => setDate(event.target.value)} /></label><label className="form-field"><span>Priority</span><select value={priority} onChange={(event) => setPriority(event.target.value as Task['priority'])}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div>
       <div className="form-columns hierarchy-fields"><div className="form-field"><div className="field-label-row"><span id="task-project-label">Project</span>{projects.length === 0 && <button className="field-action" type="button" onClick={onCreateProject}><Plus size={12} /> Create project</button>}</div><select aria-labelledby="task-project-label" value={selectedProjectId} onChange={(event) => { if (event.target.value === '__create_project__') { onCreateProject(); return } setProjectId(event.target.value); setGoalId('') }}><option value="">No project</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}<option value="__create_project__">+ Create a project...</option></select></div><div className="form-field"><div className="field-label-row"><span id="task-goal-label">Goal</span>{availableGoals.length === 0 && <button className="field-action" type="button" onClick={() => onCreateGoal(selectedProjectId)}><Plus size={12} /> Create goal</button>}</div><select aria-labelledby="task-goal-label" value={goalId} onChange={(event) => { if (event.target.value === '__create_goal__') { onCreateGoal(selectedProjectId); return } const nextGoal = goals.find((goal) => goal.id === event.target.value); setGoalId(event.target.value); if (nextGoal?.projectId) setProjectId(nextGoal.projectId) }}><option value="">No goal</option>{availableGoals.map((goal) => <option key={goal.id} value={goal.id}>{goal.name}</option>)}<option value="__create_goal__">+ Create a goal...</option></select></div></div>
       <label className="schedule-toggle"><input type="checkbox" checked={isRoutine} onChange={(event) => setIsRoutine(event.target.checked)} /><span className="custom-checkbox"><Check size={12} /></span><span><strong>Repeatable routine</strong><small>This task stays linked to its project or goal.</small></span></label>
-      {isRoutine && <label className="form-field routine-frequency"><span>Repeat</span><select value={recurrence} onChange={(event) => setRecurrence(event.target.value as Recurrence)}><option value="daily">Every day</option><option value="weekly">Every week</option><option value="monthly">Every month</option></select><small className="field-hint">Weekly and monthly routines use this task's start day.</small></label>}
+      {isRoutine && <>
+        <label className="form-field"><span>Ends on <small className="field-hint">Optional</small></span><input type="date" min={date || undefined} max={deadline} value={endDate} onChange={(event) => setEndDate(event.target.value)} /><small className="field-hint">{deadline ? 'Leave blank to repeat until the project deadline.' : 'Leave blank to repeat indefinitely.'}</small></label>
+        <label className="form-field routine-frequency"><span>Repeat</span><select value={recurrence} onChange={(event) => setRecurrence(event.target.value as Recurrence)}><option value="daily">Every day</option><option value="weekly">Every week</option><option value="monthly">Every month</option><option value="weekdays">Choose days of the week</option></select><small className="field-hint">Weekly and monthly routines use this task's start day.</small></label>
+        {recurrence === 'weekdays' && <fieldset className="routine-days"><legend>Repeat on</legend><div>{weekdays.map(({ day, short, name }) => <label key={day}><input type="checkbox" checked={repeatDays.includes(day)} onChange={(event) => setRepeatDays((current) => event.target.checked ? [...current, day] : current.filter((value) => value !== day))} /><span aria-hidden="true">{short}</span><span className="routine-day-name">{name}</span></label>)}</div>{repeatDays.length === 0 && <small role="alert">Choose at least one day.</small>}</fieldset>}
+      </>}
       <label className="schedule-toggle"><input type="checkbox" checked={scheduled} onChange={(event) => setScheduled(event.target.checked)} /><span className="custom-checkbox"><Check size={12} /></span><span><strong>Give it a time</strong><small>A due date alone won't put this on your calendar.</small></span></label>
       {scheduled && <label className="form-field time-field"><span>Scheduled time</span><input type="time" value={time} onChange={(event) => setTime(event.target.value)} /></label>}
-      <div className="modal-footer"><button type="button" className="button button-ghost" onClick={onClose}>Cancel</button><button type="submit" className="button button-primary" disabled={!title.trim()}><Plus size={15} /> {isRoutine ? 'Add routine' : 'Add task'}</button></div>
+      <div className="modal-footer"><button type="button" className="button button-ghost" onClick={onClose}>Cancel</button><button type="submit" className="button button-primary" disabled={!title.trim() || (isRoutine && recurrence === 'weekdays' && repeatDays.length === 0)}><Plus size={15} /> {isRoutine ? 'Add routine' : 'Add task'}</button></div>
     </form>
   </Modal>
 }

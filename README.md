@@ -33,7 +33,7 @@ Project (optional)
 - Choosing a goal while creating a task automatically assigns the task to that goal's project, when it has one.
 - Projects can have an optional deadline. A task assigned to a project cannot have a due date later than that deadline.
 - Project summaries show completed tasks and elapsed project time against the deadline, when one is set.
-- A routine is a recurring task template (daily, weekly, or monthly). Weekly routines repeat on their start weekday; monthly routines repeat on their start day, clamped to month end. Each occurrence has its own completion record and respects its project's deadline.
+- A routine is a recurring task template with a start date and optional inclusive end date. Choose daily, weekly, monthly, or specific weekdays. Weekly routines repeat on their start weekday; monthly routines repeat on their start day, clamped to month end. With no end date, a routine continues indefinitely unless limited by a linked project's deadline. Each occurrence has its own completion record.
 - Areas are excluded from the MVP. Existing `pulse.areas` browser data is left untouched but hidden.
 - The 360 original daily notes in `src/data/daily-quotes.json` rotate by the user's local date; daily reflections remain date-keyed journal entries in browser storage.
 
